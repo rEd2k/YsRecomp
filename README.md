@@ -1,5 +1,14 @@
 # YsRecomp
 
+> **Fork notice — please read first**
+>
+> This repository is **not** the original YsRecomp project, and it is not a replacement for it.
+> The original YsRecomp and PCERecomp were created by **Fabiano Gelain** ([upstream YsRecomp](https://github.com/Fabiano-Gelain/YsRecomp) · [project page](https://Fabiano-Gelain.github.io/YsRecomp/)). All credit for the original project belongs to him.
+>
+> This is **rEd2K’s fork** of that work. rEd2K did not create YsRecomp; this fork only adds optional cheats (off by default): Infinite health, Infinite magic (Ys II), Infinite gold, Gold/EXP editors, and Reveal mines. Everything else — the recompilation, game code, display, sound, menus, and options — is upstream YsRecomp/PCERecomp, unchanged except for the cheat support needed to expose those options.
+>
+> The original README below is kept so people can understand the upstream project.
+
 **Ys Book I & II (TurboGrafx-CD, 1989) running natively on Windows**, with a modern display, smooth motion above 60
 FPS, a start menu, an options menu in the game's own style and a few quality-of-life extras. Point it at your own
 bin/cue copy of the game and play: **no emulator and no System Card BIOS file needed.**
