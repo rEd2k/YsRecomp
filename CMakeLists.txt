@@ -82,7 +82,7 @@ add_library(pce_app STATIC
     runtime/app/gpu_draw.c
     runtime/app/gpu_time.c
     runtime/app/ys_engine.c
-    runtime/app/ys_windows.c runtime/app/ys_scroll.c runtime/app/ys_screen.c runtime/app/ys_music.c runtime/app/ys_dialog.c runtime/app/ys_intro.c runtime/app/ys_fade.c runtime/app/ys_panel.c runtime/app/ys_reward.c
+    runtime/app/ys_windows.c runtime/app/ys_scroll.c runtime/app/ys_screen.c runtime/app/ys_music.c runtime/app/ys_dialog.c runtime/app/ys_intro.c runtime/app/ys_fade.c runtime/app/ys_panel.c runtime/app/ys_reward.c runtime/app/ys_cheats.c
     runtime/app/crop.c
     runtime/app/fade.c
     runtime/app/launcher.c
@@ -121,6 +121,8 @@ add_test(NAME app_config COMMAND app_tests config "${CMAKE_BINARY_DIR}/app_outpu
 add_test(NAME app_volume COMMAND app_tests volume "${CMAKE_BINARY_DIR}/app_output/volume")
 # Options menu (keys, volumes, exit confirmation, images by CRC).
 add_test(NAME app_menu COMMAND app_tests menu "${CMAKE_BINARY_DIR}/app_output/menu")
+# Cheats: the RAM of the game (infinite health/gold, gold and EXP values, their maximums)
+add_test(NAME app_cheats COMMAND app_tests cheats)
 add_test(NAME app_video COMMAND app_tests video "${CMAKE_BINARY_DIR}/app_output/video")
 # Image options drawn with a software renderer (no window), checked pixel by pixel.
 add_test(NAME app_image COMMAND app_tests image "${CMAKE_BINARY_DIR}/app_output/image")
@@ -832,7 +834,7 @@ endif()
 #           -TestAll, run with .\build.ps1 -TestHist when touching those parts and before large milestones
 # The full suite (.\build.ps1 -TestAll, everything except history) runs in parallel before committing milestones that
 # touch the console or the recompiler. Tests of the same session run together in a single run.
-set(TESTS_QUICK app_config app_volume app_menu app_video app_image app_crop
+set(TESTS_QUICK app_config app_volume app_menu app_cheats app_video app_image app_crop
     app_redraw app_fade app_input app_disc_id app_cd_menu_music app_start_ys nobios_ys app_launcher equip_c_ys
     app_mark_ys psg_tables_ys)
 set(TESTS_CONSOLE trace_ys_boot trace_ys_run session_ys_boot session_ys_game session_ys_save fade_ys

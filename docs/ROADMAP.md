@@ -77,8 +77,8 @@ User decisions (2026-11-06):
   options, Fill/Wide, HUD, smooth motion above 60 FPS, smooth fades, CRT, equipment on Adol, life bars, rewards, launcher,
   no BIOS...) and the work done (static recompilation with lockstep against the interpreter and Geargrafx, disc map, BIOS
   rewritten in C, "read it from the game" instead of guessing).
-- **After publishing, work continues in the new repos, in English** (code and docs; conversation with the user stays in
-  Portuguese).
+- **After publishing, work continues in the new repos, in English** (code, docs and the conversation with the user; user
+  directive 2026-12-04).
 
 Steps (each ends with both folders building and the tests passing):
 
@@ -94,6 +94,40 @@ Steps (each ends with both folders building and the tests passing):
       screenshots and GIFs made with `--screen-dump`.
 - [x] **9.9 — Final check and publishing** 2026-11-07: a clean copy of both folders builds and passes the tests; nothing forbidden in
       Git (ROMs, BIOS, generated C); commands for the user to create the repositories, the submodule, the Release and Pages.
+
+## Phase 10 — Cheats page (requested 2026-12-04, from `YsRecomp - cheats build plan.md`)
+
+- [x] **10.1 — Cheats page in the options menu** (2026-12-04): "Infinite health", "Infinite gold", "Gold (edit)",
+      "Experience (edit)" (absolute, digit by digit: OK enters the row, Left/Right choose the digit, Up/Down change it
+      0-9 with wrap, OK/Back leave, clamped to 65535 / 99999) and "Max experience". `runtime/app/ys_cheats.c` writes
+      `$2C43/$2C48` (H.P), `$2C41` (GOLD) and `$2ABB-$2ABD` (EXP) after every instruction, so the panel, which the game
+      redraws right after a hit or a gain, never shows a wound or an old amount. Both options are off by default (the
+      recorded sessions are the console's); stored as `cheat_infinite_health` / `cheat_infinite_gold`. Tests `app_cheats`
+      and `app_menu` (key by key, plus the page's images).
+- [x] **10.2 — the gold/EXP page values seen in the game, and the levels** (2026-12-05): two causes. (a) The game
+      redraws its panel only when it changes a value itself, so `ys_panel_write_values()` (`app/ys_panel.c`) writes
+      the GOLD/EXP numbers into the panel cells with the game's digit tiles and the cells' palette (field width,
+      Ys I's `current/next` keeps the `/`). (b) The menu's chip music copies back the RAM the sound driver changed
+      from the clone taken at opening, undoing edits made inside the menu: `main.c` re-applies them in
+      `menu_chip_end()`. Also measured: **"Max experience" does work** — 99999 EXP at frame 3500 of
+      `session_20261024_084643` took the level from 5 to 27 and max H.P from 160 to 255 by frame 4200 (the check
+      runs during play, one level per call). Tests `app_cheats` (panel cells) and `app_menu` (keys and images).
+- [ ] **10.3 — Mines: no darkness and the enemies visible** (the milestone that motivated the project; Ys I mines and
+      Ys II Rastini mines). **Done (2026-12-05): the palette half** — "Reveal mines" (`cheat_reveal_mines`,
+      `ys_cheats_mine_light()`): before each frame every palette 3..14 that is all black gets palette 0's colours
+      (menus untouched, saved and restored, new rooms detected); the whole map of the mine comes out lit (verified on
+      screen, `session_20261102_212804` frame 4085). **Left:** a black square of palette-14 colour-0 cells around Adol
+      (blank/full-mask cells the area program writes; likely tile `0x3F9`) and the enemies, which the game does not
+      emit outside the radius at all — both need the game's radius / per-cell light test (which would also remove the
+      ring seam). **2026-12-05, later:** the circle and the black square are gone — the mask is an actor of the
+      mine's area program (flags $A3, at Adol's position), hidden with bit 3 of its flags (the game's own flag):
+      ys_cheats_hide_mine_mask(). Masks are rebuilt inside each frame, so they are kept hidden from the
+      instruction hook (`ys_cheats_keep_masks_hidden`: no flicker) and the palette patch only touches
+      palettes that are all black *on that frame* (menus keep theirs). Verified: whole room lit, enemies
+      visible far from Adol. **Still open: chests** - the game does not create or draw them outside the
+      radius at all (not masks): the area program's object list is the next step. Research, sessions and
+      leads: `YsRecomp - cheats next session.md` (Session 2) and
+      `YsRecomp - darkness research.md` §0/0b/0c/0d.
 
 ## Out of scope for now
 

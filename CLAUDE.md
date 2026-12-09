@@ -26,8 +26,8 @@ natively on PC (Windows). The generated C mimics the CPU instruction by instruct
 ## About the user (important)
 
 - Web developer; **does not write this project's code** (the AI writes everything). Does not know assembly, graphics or
-  console hardware. **Speaks Portuguese: always talk to the user in Portuguese**, in plain language. Code, comments,
-  docs and commit messages are in English.
+  console hardware. **English only, in plain language** (user directive, 2026-12-04: no other language in the
+  conversation, even if an older note here said otherwise). Code, comments, docs and commit messages are in English.
 - Role: set goals, run the game, describe what was seen, approve milestones.
 - When a task is done, tell **exactly what to run and what should be seen**.
 
@@ -50,11 +50,11 @@ natively on PC (Windows). The generated C mimics the CPU instruction by instruct
    itself what it does (hooks, disassembly, RAM), not by recognizing it in the image or patching case by case.
 7. **Token economy:**
    - One conversation per milestone: when a milestone is done (commit commands given), say it is time for a new
-     conversation and **always** give the ready-to-paste prompt (in Portuguese). Default: "Leia o CLAUDE.md e o
-     docs/ROADMAP.md. Próximo passo: o primeiro marco ainda não concluído. Antes de programar, faça de uma vez as
-     perguntas de decisão que precisar. Siga as regras de economia de tokens do CLAUDE.md. Ao terminar: rode os testes do
-     grupo certo, atualize o roadmap e o docs/devlog.md, me dê os comandos do commit, me diga exatamente o que rodar e o
-     que devo ver/ouvir, e me dê o prompt para a próxima conversa." Everything the next one needs must be in CLAUDE.md,
+     conversation and **always** give the ready-to-paste prompt (**in English**). Default: "Read CLAUDE.md and
+     docs/ROADMAP.md. Next step: the first milestone not yet done. Before programming, ask all the decision questions
+     you need at once. Follow the token-economy rules of CLAUDE.md. When you finish: run the tests of the right group,
+     update the roadmap and docs/devlog.md, give me the commit commands, tell me exactly what to run and what I should
+     see/hear, and give me the prompt for the next conversation." Everything the next one needs must be in CLAUDE.md,
      ROADMAP.md or `docs/`.
    - Before investigating, look in `docs/` and ROADMAP.md for what was already found. Finished milestones: one or two
      lines each in `docs/devlog.md` (grep it, don't read it whole).
@@ -118,13 +118,16 @@ natively on PC (Windows). The generated C mimics the CPU instruction by instruct
   `smooth_motion` (1 = on, default: `runtime/app/motion.c`, assembled on the GPU by `runtime/app/gpu_draw.c`, frame redraw
   in `runtime/app/redraw.c`; fixes of game defects in `runtime/app/game_fixes.c`; F6 / `--motion-cpu`: GPU <-> CPU);
   `smooth_fades` (`runtime/app/fade.c`); `visual_equipment` (`runtime/app/equip.c`); `instant_dialog` (the only option
-  that changes the game: `runtime/app/ys_dialog.c`, `Pce.game_patch`; the session notes `# dialog`); `pause_in_background`;
+  that changes the game: `runtime/app/ys_dialog.c`, `Pce.game_patch`; the session notes `# dialog`); the cheats
+  (`cheat_infinite_health`, `cheat_infinite_gold`, off by default: `runtime/app/ys_cheats.c`, they write the game's
+  RAM; the gold/EXP values of the page are not options, they are read from and written to the game); `pause_in_background`;
   `record_sessions=1` records every session in `sessions\` next to the .ini; its `# sound:` line notes sound failures),
   checks the disc, asks for the folder if needed, and opens the **launcher** (covers of the three Ys CD games: I & II, III, IV; Ys sound effects cached in
   `launcher_sfx.bin` next to the .ini; images in `launcher\` next to the .exe or `docs/`; `--launcher` forces it,
   `--launcher-test FOLDER` presses keys by itself, `--launcher-wav FOLDER` writes the effects and music to WAV; Esc/SELECT
   opens the options menu). Saves in `saves\` next to the .ini. `-Package` keeps the .ini, `saves\` and `sessions\` of
-  `dist\YsRecomp\`. Esc = menu (Video; Image; Audio; Controls), blocked during the game's intro (`--menu-press` tests it).
+  `dist\YsRecomp\`. Esc = menu (Video; Image; Audio; Controls; Gameplay; Cheats), blocked during the game's intro
+  (`--menu-press` tests it).
   Alt+Enter = fullscreen. `--config FILE` uses another .ini (window tests: set `fullscreen=0`).
 - Development: `YsRecomp.exe "roms\Ys Book I & II (USA).cue"` (no BIOS) or with
   `--bios "roms\[BIOS] TurboGrafx CD System Card (USA) (v2.0).pce"` (real BIOS; also for `pce_runtime`, `pce_trace`,

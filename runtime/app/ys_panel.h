@@ -63,4 +63,11 @@ void ys_panel_read(const struct Pce *pce, YsPanel *p);
 /* Image pixel (x, y) lit in the panel (p may be NULL or invalid: nothing lit) */
 int ys_panel_lit(const YsPanel *p, int x, int y);
 
+/* The panel text is redrawn by the game only when the game itself changes a value (a hit, a gain, a purchase);
+ * the Cheats page writes GOLD ($2C41) and EXP ($2ABB) directly, so the new number would not show. This writes
+ * those two numbers into the panel cells, right-aligned in the field and zero-padded, with the game's own digit
+ * tiles (449-458) and the palette the cells already have; Ys I's "current/next" EXP keeps the "/" and the next
+ * level. Only with a game in progress (the panel on whole cells). Returns 1 if it changed a cell. */
+int ys_panel_write_values(struct Pce *pce);
+
 #endif

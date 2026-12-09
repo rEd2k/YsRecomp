@@ -9,12 +9,16 @@
  * one, shifted to the right (like INVENTORY over the game's menu); the ones below keep the arrow still on the
  * item that opened the one above.
  *
- * Main page: "Resume", "Video", "Image", "Audio", "Controls", "Gameplay" and "Quit game" (asks for
+ * Main page: "Resume", "Video", "Image", "Audio", "Controls", "Gameplay", "Cheats" and "Quit game" (asks for
  * confirmation: "Are you sure?" Yes/No, with No selected at first).
  *   Gameplay: "Skip intro" On/Off (open straight into the game's main menu; skipping screen by screen with
  *     Enter/A is always on; takes effect the next time the game starts) and "Pause in background" On/Off;
  *     "Enemy HP bars" and "Reward popups" On/Off (app/battle.h; stored with the screen options, m->video);
  *     "Instant dialog" On/Off (app/ys_dialog.h: changes the game; the recorded session notes the switch).
+ *   Cheats: "Infinite health" and "Infinite gold" On/Off (app/ys_cheats.h; stored with the screen options),
+ *     "Gold (edit)" and "Experience (edit)" (absolute values, digit by digit: OK enters the row, Left/Right
+ *     choose the digit, Up/Down change it 0-9 with wrap, OK/Back leave; greyed while infinite gold forces the
+ *     gold or without a game), and "Max experience" (one-shot: the game's maximum EXP).
  *   Video: Fullscreen, Resolution, Refresh rate, V-Sync, Window size (app/video.h; left/right change the
  *     value; they take effect with "Apply"), Smooth motion and a line with the mode in use.
  *   Image: Integer scale On/Off, Filter Sharp/Smooth, CRT effect Off/Scanlines/Lines+mask, CRT brightness
@@ -52,6 +56,7 @@ typedef enum MenuKey {
 #define MENU_CHANGED_SETTING 8 /* another option changed (Gameplay): save to the config */
 #define MENU_CHANGED_INPUT 16  /* key or button changed: apply now (m->input) */
 #define MENU_CHANGED_VIDEO 32  /* screen option changed: apply now (m->video) */
+#define MENU_CHANGED_CHEAT 64  /* the gold or EXP of the Cheats page changed: write it into the game */
 
 /* Main page */
 typedef enum MenuItem {
@@ -61,6 +66,7 @@ typedef enum MenuItem {
     MENU_ITEM_AUDIO,
     MENU_ITEM_CONTROLS,
     MENU_ITEM_GAMEPLAY,
+    MENU_ITEM_CHEATS,
     MENU_ITEM_QUIT,
     MENU_ITEM_COUNT
 } MenuItem;
@@ -99,6 +105,11 @@ enum {
 enum { MENU_GAMEPLAY_SKIP_INTRO, MENU_GAMEPLAY_PAUSE_BG, MENU_GAMEPLAY_BARS, MENU_GAMEPLAY_POPUPS, MENU_GAMEPLAY_DIALOG, MENU_GAMEPLAY_BACK,
        MENU_GAMEPLAY_COUNT };
 
+/* Cheats page (app/ys_cheats.h): the options, the gold and EXP values (digit by digit) and a one-shot action */
+enum { MENU_CHEATS_HEALTH, MENU_CHEATS_MAGIC, MENU_CHEATS_GOLD, MENU_CHEATS_MINES, MENU_CHEATS_GOLD_VALUE,
+       MENU_CHEATS_EXP_VALUE,
+       MENU_CHEATS_MAX_EXP, MENU_CHEATS_BACK, MENU_CHEATS_COUNT };
+
 /* Controls page */
 enum { MENU_CONTROLS_KEYBOARD, MENU_CONTROLS_CONTROLLER, MENU_CONTROLS_BACK, MENU_CONTROLS_COUNT };
 
@@ -116,8 +127,17 @@ typedef enum MenuPage {
     MENU_PAGE_KEYBOARD,
     MENU_PAGE_CONTROLLER,
     MENU_PAGE_IMAGE,
-    MENU_PAGE_GAMEPLAY
+    MENU_PAGE_GAMEPLAY,
+    MENU_PAGE_CHEATS
 } MenuPage;
+
+/* The game's values shown by the Cheats page (app/ys_cheats.h): valid = 0 without a game in progress (launcher),
+ * where they are only shown. gold/exp are what the editor started from; the page edits its own copy (Menu). */
+typedef struct MenuCheats {
+    int valid;
+    int gold;
+    int exp;
+} MenuCheats;
 
 typedef struct Menu {
     int open;
@@ -144,6 +164,10 @@ typedef struct Menu {
     int confirm_left_ms;
     uint64_t confirm_last_ms;
     int sfx; /* the effect to play after menu_key (MENU_SFX_*); whoever plays it sets MENU_SFX_NONE */
+    /* Cheats page: the game's gold and EXP (set with menu_cheats), the values as edited and the digit editor
+     * (digits = the row being edited digit by digit, -1 = none; slot from the most significant, 0) */
+    MenuCheats cheats;
+    int cheat_gold, cheat_exp, cheat_digits, cheat_slot;
 } Menu;
 
 /* Menu effects (Ys's own, as in the equipment window; the same numbers as LAUNCHER_SFX_*) */
@@ -152,6 +176,9 @@ enum { MENU_SFX_NONE = -1, MENU_SFX_MOVE = 0, MENU_SFX_OK = 1 };
 /* Opens with the current options, cursor on the first item. */
 void menu_open(Menu *m, const AudioVolumes *vol, int skip_intro, int pause_bg, const InputMap *input,
                const VideoSettings *video, const VideoModes *modes);
+/* The game's gold and EXP for the Cheats page (app/ys_cheats.h), right after menu_open; without it the values are
+ * shown as 0 and not editable (the launcher has no game). */
+void menu_cheats(Menu *m, const MenuCheats *cheats);
 /* One key; returns MENU_CHANGED_*, MENU_CLOSED, MENU_QUIT (bits, or 0). */
 int menu_key(Menu *m, MenuKey key);
 /* On each window loop, with the clock in ms: counts the screen-mode confirmation time; when it runs out,

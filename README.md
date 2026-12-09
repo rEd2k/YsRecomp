@@ -4,6 +4,11 @@
 FPS, a start menu, an options menu in the game's own style and a few quality-of-life extras. Point it at your own
 bin/cue copy of the game and play: **no emulator and no System Card BIOS file needed.**
 
+> **Red2K fork:** This is Red2K's fork of YsRecomp. The only additions are optional cheats — infinite health, infinite
+> magic (Ys II), infinite gold, gold/EXP editors, and Reveal mines. Everything else is upstream YsRecomp/PCERecomp:
+> the game code, recompilation, display, sound, menus, and options are otherwise unchanged. Forks, comments, and
+> issues are welcome.
+
 ![Ys II on a 16:9 screen with the Fill crop and the new status bar](docs/site/img/hero.png)
 
 Project page: <https://Fabiano-Gelain.github.io/YsRecomp/>

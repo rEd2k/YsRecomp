@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "app/menu_font.h"
+#include "app/ys_cheats.h"
 
 #define CELL 8              /* 8x8 font and 8-pixel lines */
 #define MAIN_COLS 23        /* width of the main window, in cells (with 1 of margin on each side) */
@@ -18,7 +19,7 @@
 #define BLACK 0xFF000000u
 
 static const char *const k_main_labels[MENU_ITEM_COUNT] = { "Resume", "Video", "Image", "Audio", "Controls", "Gameplay",
-                                                            "Quit game" };
+                                                            "Cheats", "Quit game" };
 static const char *const k_video_labels[MENU_VIDEO_COUNT] = { "Fullscreen", "Resolution", "Refresh rate", "V-Sync",
                                                               "Window size", "Apply", "Smooth motion", "Smooth fades", "Back" };
 static const char *const k_image_labels[MENU_IMAGE_COUNT] = { "Integer scale", "Filter", "CRT effect", "CRT brightness",
@@ -37,6 +38,10 @@ static const char *const k_audio_labels[MENU_AUDIO_COUNT] = { "CD music", "Chip 
 static const char *const k_controls_labels[MENU_CONTROLS_COUNT] = { "Keyboard", "Controller", "Back" };
 static const char *const k_gameplay_labels[MENU_GAMEPLAY_COUNT] = { "Skip intro", "Pause in background", "Enemy HP bars",
                                                                         "Reward popups", "Instant dialog", "Back" };
+static const char *const k_cheats_labels[MENU_CHEATS_COUNT] = { "Infinite health", "Infinite magic", "Infinite gold",
+                                                                "Reveal mines",
+                                                                "Gold (edit)", "Experience (edit)", "Max experience",
+                                                                "Back" };
 
 void menu_open(Menu *m, const AudioVolumes *vol, int skip_intro, int pause_bg, const InputMap *input,
                const VideoSettings *video, const VideoModes *modes)
@@ -51,6 +56,16 @@ void menu_open(Menu *m, const AudioVolumes *vol, int skip_intro, int pause_bg, c
     m->pending = *video;
     m->modes = modes;
     m->sfx = MENU_SFX_OK; /* opens like the game's window */
+    m->cheat_digits = -1;
+}
+
+void menu_cheats(Menu *m, const MenuCheats *cheats)
+{
+    m->cheats = *cheats;
+    m->cheat_gold = cheats->gold;
+    m->cheat_exp = cheats->exp;
+    m->cheat_digits = -1;
+    m->cheat_slot = 0;
 }
 
 static int *volume_of(Menu *m, int item)
@@ -74,6 +89,7 @@ static int page_count(const Menu *m)
     case MENU_PAGE_AUDIO: return MENU_AUDIO_COUNT;
     case MENU_PAGE_CONTROLS: return MENU_CONTROLS_COUNT;
     case MENU_PAGE_GAMEPLAY: return MENU_GAMEPLAY_COUNT;
+    case MENU_PAGE_CHEATS: return MENU_CHEATS_COUNT;
     case MENU_PAGE_KEYBOARD:
     case MENU_PAGE_CONTROLLER: return MENU_PAGE_COUNT;
     default: return MENU_ITEM_COUNT;
@@ -92,10 +108,12 @@ static void page_back(Menu *m)
     }
     if (m->page == MENU_PAGE_VIDEO)
         copy_display(&m->pending, &m->video); /* leaving without "Apply": what was chosen doesn't count */
+    m->cheat_digits = -1;                     /* leaving the Cheats page: out of the digit editor */
     m->cursor = m->page == MENU_PAGE_VIDEO   ? MENU_ITEM_VIDEO
                 : m->page == MENU_PAGE_IMAGE ? MENU_ITEM_IMAGE
                 : m->page == MENU_PAGE_AUDIO ? MENU_ITEM_AUDIO
                 : m->page == MENU_PAGE_GAMEPLAY ? MENU_ITEM_GAMEPLAY
+                : m->page == MENU_PAGE_CHEATS ? MENU_ITEM_CHEATS
                                              : MENU_ITEM_CONTROLS;
     m->page = MENU_PAGE_MAIN;
 }
@@ -304,18 +322,113 @@ static int gameplay_toggle(Menu *m, int step)
     return MENU_CHANGED_SETTING;
 }
 
-/* Video, Image, Audio, Controls and Gameplay pages */
+/* ---- Cheats page (app/ys_cheats.h) ---- */
+
+static int cheat_digits_of(int item)
+{
+    return item == MENU_CHEATS_GOLD_VALUE ? YS_CHEAT_GOLD_DIGITS : YS_CHEAT_EXP_DIGITS;
+}
+
+static int cheat_max_of(int item)
+{
+    return item == MENU_CHEATS_GOLD_VALUE ? YS_CHEAT_GOLD_MAX : YS_CHEAT_EXP_MAX;
+}
+
+static int *cheat_value(Menu *m, int item)
+{
+    return item == MENU_CHEATS_GOLD_VALUE ? &m->cheat_gold : &m->cheat_exp;
+}
+
+/* Value clamped to the maximum of the field: when leaving the row, the digits may go past it */
+static int cheat_clamp(Menu *m, int item)
+{
+    int *value = cheat_value(m, item), max = cheat_max_of(item);
+    if (*value <= max)
+        return 0;
+    *value = max;
+    return MENU_CHANGED_CHEAT;
+}
+
+/* "Gold (edit)" is not available with infinite gold on: that one forces 65535 on every instruction */
+static int cheat_editable(const Menu *m, int item)
+{
+    return m->cheats.valid && !(item == MENU_CHEATS_GOLD_VALUE && m->video.cheat_gold);
+}
+
+/* On/Off rows, stored with the screen options (video.h) */
+static int cheats_toggle(Menu *m)
+{
+    if (m->item == MENU_CHEATS_HEALTH)
+        m->video.cheat_health = !m->video.cheat_health;
+    else if (m->item == MENU_CHEATS_MAGIC)
+        m->video.cheat_magic = !m->video.cheat_magic;
+    else if (m->item == MENU_CHEATS_GOLD)
+        m->video.cheat_gold = !m->video.cheat_gold;
+    else if (m->item == MENU_CHEATS_MINES)
+        m->video.cheat_mines = !m->video.cheat_mines;
+    else
+        return 0;
+    return MENU_CHANGED_VIDEO;
+}
+
+/* Up/Down in the digit editor: that digit alone, 0-9, wrapping (9 + up -> 0, 0 + down -> 9) */
+static int cheat_digit_step(Menu *m, int step)
+{
+    int item = m->cheat_digits, *value = cheat_value(m, item), place = 1;
+    for (int i = m->cheat_slot + 1; i < cheat_digits_of(item); i++)
+        place *= 10;
+    int digit = *value / place % 10;
+    int next = (digit + (step > 0 ? 1 : 9)) % 10;
+    *value += (next - digit) * place;
+    return MENU_CHANGED_CHEAT;
+}
+
+/* OK on the page: in and out of the digit editor, the On/Off rows and "Max experience" */
+static int cheat_ok(Menu *m)
+{
+    if (m->cheat_digits >= 0) { /* out of the digit editor */
+        int changed = cheat_clamp(m, m->cheat_digits);
+        m->cheat_digits = -1;
+        return changed;
+    }
+    if (m->item == MENU_CHEATS_MAX_EXP) { /* one-shot: the game's own maximum EXP, which levels up by itself */
+        if (!m->cheats.valid || m->cheat_exp == YS_CHEAT_EXP_MAX)
+            return 0;
+        m->cheat_exp = YS_CHEAT_EXP_MAX;
+        return MENU_CHANGED_CHEAT;
+    }
+    if (m->item == MENU_CHEATS_GOLD_VALUE || m->item == MENU_CHEATS_EXP_VALUE) {
+        if (!cheat_editable(m, m->item))
+            return 0;
+        m->cheat_digits = m->item; /* digit by digit, starting on the most significant */
+        m->cheat_slot = 0;
+        return 0;
+    }
+    return cheats_toggle(m);
+}
+
+/* Video, Image, Audio, Controls, Gameplay and Cheats pages */
 static int submenu_key(Menu *m, MenuKey key)
 {
     int back = m->page == MENU_PAGE_VIDEO      ? MENU_VIDEO_BACK
                : m->page == MENU_PAGE_IMAGE    ? MENU_IMAGE_BACK
                : m->page == MENU_PAGE_AUDIO    ? MENU_AUDIO_BACK
                : m->page == MENU_PAGE_GAMEPLAY ? MENU_GAMEPLAY_BACK
+               : m->page == MENU_PAGE_CHEATS   ? MENU_CHEATS_BACK
                                                : MENU_CONTROLS_BACK;
     int *vol = m->page == MENU_PAGE_AUDIO ? volume_of(m, m->item) : NULL;
     switch (key) {
     case MENU_KEY_LEFT:
     case MENU_KEY_RIGHT:
+        if (m->page == MENU_PAGE_CHEATS) {
+            if (m->cheat_digits < 0)
+                return cheats_toggle(m); /* the value rows are edited with OK */
+            /* between the digit slots of the row being edited, without wrapping past the ends */
+            int n = cheat_digits_of(m->cheat_digits);
+            m->cheat_slot += key == MENU_KEY_RIGHT ? 1 : -1;
+            m->cheat_slot = m->cheat_slot < 0 ? 0 : m->cheat_slot > n - 1 ? n - 1 : m->cheat_slot;
+            return 0;
+        }
         if (m->page == MENU_PAGE_VIDEO)
             return video_change(m, key == MENU_KEY_RIGHT ? 1 : -1);
         if (m->page == MENU_PAGE_IMAGE)
@@ -340,6 +453,8 @@ static int submenu_key(Menu *m, MenuKey key)
             page_back(m);
             break;
         }
+        if (m->page == MENU_PAGE_CHEATS)
+            return cheat_ok(m);
         if (m->page == MENU_PAGE_VIDEO && m->item == MENU_VIDEO_APPLY)
             return video_apply(m);
         if (m->page == MENU_PAGE_VIDEO)
@@ -356,6 +471,11 @@ static int submenu_key(Menu *m, MenuKey key)
             page_enter(m, m->item == MENU_CONTROLS_KEYBOARD ? MENU_PAGE_KEYBOARD : MENU_PAGE_CONTROLLER);
         break;
     case MENU_KEY_BACK:
+        if (m->page == MENU_PAGE_CHEATS && m->cheat_digits >= 0) { /* out of the digits only; the next goes back */
+            int changed = cheat_clamp(m, m->cheat_digits);
+            m->cheat_digits = -1;
+            return changed;
+        }
         page_back(m);
         break;
     default:
@@ -427,6 +547,9 @@ static int menu_key_do(Menu *m, MenuKey key)
             return video_revert(m);
         return 0;
     }
+    if (m->page == MENU_PAGE_CHEATS && m->cheat_digits >= 0 &&
+        (key == MENU_KEY_UP || key == MENU_KEY_DOWN)) /* digit editor: the arrow changes the digit, not the row */
+        return cheat_digit_step(m, key == MENU_KEY_UP ? 1 : -1);
     if (m->page != MENU_PAGE_MAIN && (key == MENU_KEY_UP || key == MENU_KEY_DOWN)) {
         int n = page_count(m);
         m->item = (m->item + (key == MENU_KEY_UP ? n - 1 : 1)) % n;
@@ -454,11 +577,12 @@ static int menu_key_do(Menu *m, MenuKey key)
         break;
     case MENU_KEY_OK:
         if (m->cursor == MENU_ITEM_VIDEO || m->cursor == MENU_ITEM_IMAGE || m->cursor == MENU_ITEM_AUDIO ||
-            m->cursor == MENU_ITEM_CONTROLS || m->cursor == MENU_ITEM_GAMEPLAY) {
+            m->cursor == MENU_ITEM_CONTROLS || m->cursor == MENU_ITEM_GAMEPLAY || m->cursor == MENU_ITEM_CHEATS) {
             page_enter(m, m->cursor == MENU_ITEM_VIDEO      ? MENU_PAGE_VIDEO
                           : m->cursor == MENU_ITEM_IMAGE    ? MENU_PAGE_IMAGE
                           : m->cursor == MENU_ITEM_AUDIO    ? MENU_PAGE_AUDIO
                           : m->cursor == MENU_ITEM_GAMEPLAY ? MENU_PAGE_GAMEPLAY
+                          : m->cursor == MENU_ITEM_CHEATS   ? MENU_PAGE_CHEATS
                                                             : MENU_PAGE_CONTROLS);
             break;
         }
@@ -533,6 +657,7 @@ typedef struct Row {
     char value[24];
     uint32_t label_color, value_color;
     int info;
+    int value_mark; /* character of the value drawn black on white (the digit being edited), -1 = none */
 } Row;
 
 #define MAX_ROWS 12
@@ -554,6 +679,7 @@ static Row *add_row(Page *p, const char *label)
     r->label = label;
     r->label_color = WHITE;
     r->value_color = GOLD;
+    r->value_mark = -1;
     return r;
 }
 
@@ -608,7 +734,18 @@ static void draw_page(const Canvas *c, int x, int y, const Page *p, int arrow, i
             continue;
         }
         draw_text(c, x + TEXT_COL * CELL, ry, r->label, r->label_color);
-        draw_text(c, x + (p->cols - 1 - (int)strlen(r->value)) * CELL, ry, r->value, r->value_color);
+        int vx = x + (p->cols - 1 - (int)strlen(r->value)) * CELL;
+        draw_text(c, vx, ry, r->value, r->value_color);
+        if (r->value_mark >= 0 && r->value_mark < (int)strlen(r->value)) { /* the digit being edited */
+            int dx = vx + r->value_mark * CELL;
+            uint8_t rows[8];
+            fill(c, dx, ry, CELL, CELL, WHITE); /* the cell selected: black on white */
+            if (menu_font_glyph(r->value[r->value_mark], rows))
+                for (int rr = 0; rr < 8; rr++)
+                    for (int k = 0; k < 8; k++)
+                        if (rows[rr] & (0x80 >> k))
+                            plot(c, dx + k, ry + rr, BLACK);
+        }
         if (i == p->cursor && arrow)
             draw_arrow(c, x + CELL, ry);
     }
@@ -704,6 +841,36 @@ static void sub_page(const Menu *m, int page, int item, Page *p)
             p->row[p->n - 1].value_color = OFF_GRAY;
         add_onoff(p, k_gameplay_labels[MENU_GAMEPLAY_DIALOG], m->video.instant_dialog);
         add_row(p, k_gameplay_labels[MENU_GAMEPLAY_BACK]);
+    } else if (page == MENU_PAGE_CHEATS) {
+        p->title = "CHEATS";
+        add_onoff(p, k_cheats_labels[MENU_CHEATS_HEALTH], m->video.cheat_health);
+        add_onoff(p, k_cheats_labels[MENU_CHEATS_MAGIC], m->video.cheat_magic);
+        add_onoff(p, k_cheats_labels[MENU_CHEATS_GOLD], m->video.cheat_gold);
+        add_onoff(p, k_cheats_labels[MENU_CHEATS_MINES], m->video.cheat_mines);
+        /* GOLD and EXP as fixed-width digits (the editor sets one digit at a time); greyed while infinite gold
+         * forces the value or without a game to edit (the launcher) */
+        snprintf(v, sizeof(v), "%0*d", YS_CHEAT_GOLD_DIGITS, m->cheat_gold);
+        add_value(p, k_cheats_labels[MENU_CHEATS_GOLD_VALUE], v);
+        Row *row = &p->row[p->n - 1];
+        if (!cheat_editable(m, MENU_CHEATS_GOLD_VALUE)) {
+            row->label_color = GRAY;
+            row->value_color = OFF_GRAY;
+        } else if (m->cheat_digits == MENU_CHEATS_GOLD_VALUE) {
+            row->value_mark = m->cheat_slot;
+        }
+        snprintf(v, sizeof(v), "%0*d", YS_CHEAT_EXP_DIGITS, m->cheat_exp);
+        add_value(p, k_cheats_labels[MENU_CHEATS_EXP_VALUE], v);
+        row = &p->row[p->n - 1];
+        if (!cheat_editable(m, MENU_CHEATS_EXP_VALUE)) {
+            row->label_color = GRAY;
+            row->value_color = OFF_GRAY;
+        } else if (m->cheat_digits == MENU_CHEATS_EXP_VALUE) {
+            row->value_mark = m->cheat_slot;
+        }
+        add_row(p, k_cheats_labels[MENU_CHEATS_MAX_EXP]);
+        if (!m->cheats.valid)
+            p->row[p->n - 1].label_color = GRAY;
+        add_row(p, k_cheats_labels[MENU_CHEATS_BACK]);
     } else {
         p->title = "CONTROLS";
         for (int i = 0; i < MENU_CONTROLS_COUNT; i++)

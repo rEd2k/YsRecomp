@@ -774,3 +774,20 @@ Basis of the session-independent recompiler (`games/ys/disc.toml`, `tools/recomp
   `RTS/RTI/JMP/BRA` (a guess, verified). Areas also call routines of the loaded program (`JSR $490B`).
 - **Session-independent recompiler**: with these rules, of the 56,631 instructions the 55 coverage sessions ran, only
   10 are not found (program $20, bank 81 at $6000); 220 thousand instructions in total.
+- **Ys I mine darkness, read from the BAT** (2026-12-06): the dark room is the background map itself. The game draws
+  the floor around Adol with the **same tile in palette 0** and the rest in **palette 14** (`$E3F9` vs `$03F9`; also
+  `$E3F0`/`$03F0`, `$E3F7`/`$03F7`, in the cells it rewrites while walking). The light's radius is a rectangle checked
+  in the area program at `$72DA` (called from `$72C0` for each state-`$80` actor): within **+$40/-$30 dots in X
+  (64/-48) and +$38/-$38 in Y (56/-56)** of the light actor (`$7673`) the mask is rebuilt from the map (`JSR $4803`),
+  outside it keeps the block it had. Palette 14/15 cells make the mask builder draw the full block (`$81:7E18`), so
+  lighting the cells turns every mask into a real silhouette -- that is the PC's "reveal mines"
+  (`ys_cheats_mine_cells` plus the VDC write hook `ys_cheats_mine_cell`).
+- **Ys I mine water** (2026-12-06): the water is the same tile in **palette 1** when lit (`$13D6` = palette 1, tile
+  $3D6 -- not palette 13) and palette 14 in the dark
+  (logged writes: `$13D6 -> $E3D6` and back; likewise `$13DB`, `$13DD`, `$13CE`, `$13CB`, `$13E9`, `$13B9`, `$13CD`).
+  So the lit palette of a tile is *not* always 0 -- the floor is palette 0, the water 13. `ys_cheats.c` learns each
+  tile's pair from the game (the value written at a cell in the dark and the one written there once it is inside the
+  light) and uses it for every cell with that dark value. Only a palette-14 value is ever a *dark* one: a cell the game
+  keeps in palette 13 or 0 is lit already, and learning from it paints real water cells with the floor's palette (the
+  odd squares). The pair has to be learnt wherever the game changes a cell, not only inside the $72DA rectangle: the
+  game repaints a little further out, and on the shoreline its lit value was being taken for a dark one.

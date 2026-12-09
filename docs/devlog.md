@@ -291,3 +291,91 @@ Releases: 1.0 (2026-11-08), 1.1 (2026-12-02: issues #2 and #1 below), 1.2 (2026-
   from. By user decision the System Card's own bytes ($D71A-$DF45 of bank 2) are now in
   `PCERecomp/runtime/bios/psg_tables.inc` (`tools/trace/make_psg_tables.py`; test `psg_tables_ys`): the shop song
   went from -8.5 dB at 100-250 Hz to within 0.4 dB of Mednafen below 8 kHz. Launcher effects cache to version 4.
+- **Cheats page** (2026-12-04): a page after Gameplay with Infinite health, Infinite gold, Gold (edit), Experience (edit)
+  and Max experience (`runtime/app/ys_cheats.c`; tests `app_cheats` and `app_menu`, images by CRC). The two options are
+  off by default and stored as `cheat_infinite_health` / `cheat_infinite_gold`; both values are edited digit by digit
+  (OK enters the row, Left/Right choose the digit, Up/Down change it 0-9 with wrap, OK/Back leave, clamped to the
+  game's maximums 65535 and 99999) and written to `$2C41` / `$2ABB-$2ABD`. Max H.P is put over a wounded H.P after
+  every instruction, not once per frame: the hit routine stores the wounded H.P and the panel bar is drawn from it right
+  after, so a per-frame write would leave the bar short (verified on screen at the hit frames of session
+  `20261024_084643`; a death, H.P 0, stays a death). Found: the panel is only redrawn by the game's own events (a hit, a
+  gain, a purchase, the game's windows), and the level-up check runs only inside the EXP-gain routine (`$82:6FEC`,
+  reached through the far-call stub `$82:4848` in Ys I / `$82:4827` in Ys II, one level per call), so an EXP written by
+  hand stays above the next level with no level-up (roadmap 10.2).
+- **Cheats, session 2** (2026-12-05): the gold/EXP values of the Cheats page are now seen in the game and the EXP
+  levels it up. Two causes: the game only redraws its panel when *it* changes a value (a number written by the page
+  stayed in RAM with the panel showing the old one — measured, 130 frames), so `ys_panel_write_values()` writes the
+  numbers into the panel cells with the game's own digit tiles; and the menu's chip music copies back the RAM the
+  sound driver changed from the clone taken at opening, undoing edits made inside the menu (fixed by re-applying
+  them in `menu_chip_end`). "Max experience" was already correct: 99999 EXP took the level from 5 to 27 and max H.P
+  from 160 to 255 in ~11 s. **Mines:** new "Reveal mines" (`cheat_reveal_mines`, `ys_cheats_mine_light`) gives the lit
+  circle's colours to the palettes the game blacks out (3..14, only while they are all black, menus untouched): the
+  whole map of the mine comes out lit (verified in `session_20261102_212804`). Still to do for the mines (roadmap
+  10.3): the black square of palette-14 colour-0 cells around Adol and the enemies, which the game does not emit
+  outside the radius — both need the radius / per-cell light test.
+- **Mines: the mask is an actor** (2026-12-05, later): `docs/ys_notes.md` had it — the black circle and the blocks
+  around it are one actor the mine's area program keeps at Adol's position (12 sprites, flags `$A3`: found as the
+  only actor with that value, index 2, state `$60`). `ys_cheats_hide_mine_mask()` sets bit 3 of its flags (the game's
+  own "hidden"), and the room comes out completely open, with no circle and no black square, and the enemies and
+  chests visible far from Adol (verified on screen at frames 4085 and 4290: a purple plant enemy at the top-left, out
+  of the old light radius; images in `build/app_output/cheats/`). Together with the lit palettes that is the whole
+  "reveal mines" idea, done with the game's own machinery instead of the palette-only trick.
+- **Mines, third pass** (2026-12-05): the palette patch no longer latches (it re-tests every frame, so the colours a
+  menu loads into palettes 3..14 stay: the CE rule) and the enemies are visible away from Adol: the engine showed them
+  drawn, covered one mask actor each (drawing `$40-$4E`, flags `$22`/`$2A`), hidden with bit 3 of the flags like the
+  light actor. Side effect: with the cheat on the roof masks are hidden too (characters show over roofs in lit rooms);
+  the option is for the mines. Tests `app_cheats` (palettes and actor flags, unit level).
+- **Mines: the room lit as the game lights it** (2026-12-06): BAT dumps of the mine showed that the dark room *is* the
+  background map -- the floor around Adol is the same tile in palette 0, everything else in palette 14, and the game
+  rewrites those cells as he walks. `Reveal mines` now lights the cells themselves (`ys_cheats_mine_cells`, plus a VDC
+  write hook so the cells the game writes during a frame are lit before its mask builder reads them) and hides only the
+  circle actor. The game's masks are then real silhouettes of the doorway/roof/overhang, so Adol and the enemies both
+  go behind them; no mask is hidden and the old palette patch is gone. The light's rectangle is `$72DA` of the area
+  program (+$40/-$30 dots in X, +$38/-$38 in Y around the light actor `$7673`), in `docs/ys_notes.md`. A lit cell
+  is written with `vdc_vram_override()` (PCERecomp: the VRAM word **and** its scanline-log entry, as a CPU write), or
+  the smooth-motion redraw rebuilds a dark map from the log while the screen is lit: 4192 -> 4299 of 4300 frames
+  redrawn identical with the cheat on.
+- **Mines: the boss room's teal door** (2026-12-07): the door is drawn by an actor that reuses the slot of the mine's
+  light actor. `ys_cheats_keep_circle_hidden` used `was == 0xA3` to keep hiding it (do not match the flags, our own
+  write changes them), which also kept hiding the reused slot: after a room change the boss room's door (state `$81`,
+  flags `$A4`) stayed hidden and the archway came out empty. It now recognises the light by `state == $60 && flags &
+  $20` (stable after our bit-3 write) and gives the flags back when the slot is reused. Checked on the user's session:
+  the boss room with the cheat on from boot is pixel-identical to the cheat-off run (frame 4299, diff 0), and the
+  mine still has no circle and no flicker (12 consecutive frames, smooth black-pixel count). Unit test in
+  `app_cheats`.
+- **Mines: the corruption after the stairs** (2026-12-07): two bugs in the learning. (1) `twin` learnt any dark->lit
+  pair, including the staircase, which changes the *tile* when lit (`$E384 -> $1341`); applying it by dark value painted
+  stairs over every rock cell. Pairs are now learnt only when the tile is unchanged (the water is palette 13 on the same
+  tile); a tile change is a map feature and stays dark until the game lights it. (2) every palette-14 cell in the ring
+  was painted, including the cells outside the room that still hold the previous room's art; `room[]` (set in the
+  write hook, cleared when the screen first goes black) now limits the painting to the cells the game drew for this
+  room. Checked on `session_20261206_204855`: the corrupt view at frame 4240 is clean and fully lit, the water room
+  still lit, the boss room still pixel-identical to the cheat off.
+- **Mines: the cell mask reverted** (2026-12-07): limiting the painting to the cells the write hook has seen broke the
+  whole-room lighting -- the game only rewrites the lit strip around Adol, so everything else stayed black. The mask is
+  gone; the fix that stays is the palette-only pair rule (a tile change when lit is a map feature such as the
+  staircase, not the same art lit). The corrupt frame of `session_20261206_204855` (4240) is clean with that rule alone.
+- **Mines: the water is always blue** (2026-12-08): the game writes the water tiles in palettes 0 (brown) and 3 (black)
+  away from the light as well as 14; the cheat only repainted 14, and a learnt pair `dark water -> palette 3` could
+  paint black squares. `lit_of` now paints a known water tile blue (palette 13) whatever the game wrote there, before
+  the learnt pairs; `water_tile()` knows the mine's water art and learns any other tile the game shows as water. Global
+  by tile, so every water area in every mine is blue at once; the boss room stays pixel-identical and non-water tiles
+  keep the room's own palette (unit test).
+- **Mines: the water rule reverted** (2026-12-08): painting the water cells blue by tile works in the map (verified
+  in `vdc.vram` and the renderer's scanline log, 295 cells palette 13 at frame 3450), but the screen still shows the
+  water black, so the game draws something over it (most likely the darkness mask sprites, built while the cells are
+  still dark). The rule and its tests are reverted to the approved build rather than shipping a change that does not
+  show. Next experiment: drop only the masks that cover water cells.
+- **Cheats: infinite magic** (2026-12-08): Ys II keeps M.P at `$2C44` and max M.P at `$2C49` (docs/ys_notes.md). The
+  new `ys_cheats_keep_magic` writes max M.P over a spent one after every instruction, like infinite health, so it
+  follows the level and never exceeds it; M.P 0 is refilled (a spell, not a death) and nothing is written while max
+  M.P is 0 (no magic yet, and Ys I, where those bytes are H.P's high bytes). Options: "Infinite magic" row in the
+  Cheats page, `cheat_infinite_magic` in the ini, off by default. Unit test in `app_cheats`; the menu image test was
+  updated for the extra row.
+- **Mines: no PCERecomp fork needed for the scanline-log write** (2026-12-08): `ys_cheats.c` now has a static
+  `mine_vram_write()` replicating PCERecomp's `log_write`/`open_log` (VRAM word + scanline-log entry, closed-log
+  `next`, overflow) instead of calling `vdc_vram_override()`, at the same three sites. The log append remains essential
+  for smooth motion (writing `vram[]` alone shimmered), but it uses only the public `VdcLineLog` fields in `pce/vdc.h`,
+  so a YsRecomp fork builds against upstream PCERecomp with no second fork. Checked: no `vdc_vram_override` references
+  in `runtime/app`, `app_cheats`/`app_menu` pass, quick 20/22 (known missing files), and on the user's session the
+  boss-room frame is still pixel-identical to cheat-off while the mine stays fully lit.

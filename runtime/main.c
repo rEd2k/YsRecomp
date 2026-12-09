@@ -58,6 +58,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
@@ -72,6 +73,7 @@
 #include "bios/hle.h"
 #include "app/menu_chip.h"
 #include "pce/pce.h"
+
 #include "util/u8file.h"
 #ifdef PCE_RECOMP
 #include "cpu/huc6280_recomp.h"
@@ -83,6 +85,18 @@
 #include "app/ys_fade.h"
 #include "app/ys_music.h"
 #include "app/ys_dialog.h"
+#include "app/ys_cheats.h"
+
+#ifdef PCE_APP_YS
+/* Reveal mines: a cell the game writes for the dark mine is changed to the lit palette as it is written, before the
+ * game's own mask builder reads the map (app/ys_cheats.c, ys_cheats_mine_cell). */
+static void mine_cell_hook(void *ctx, uint16_t addr, uint16_t value, int dma)
+{
+    (void)value;
+    (void)dma;
+    ys_cheats_mine_cell(ctx, addr);
+}
+#endif
 #include "app/ys_screen.h"
 #include "app/ys_intro.h"
 #include "app/input.h"
@@ -381,6 +395,11 @@ typedef struct Emu {
     int ys_screen; /* the game program's screen (CROP_SCREEN_*, app/ys_screen.h) */
     uint16_t frame_index[VCE_MAX_WIDTH * VCE_ACTIVE_LINES];
     long torn_win_frames; /* torn frames inside the game's windows (fixed when drawing, fix_torn_window) */
+    /* Cheats (app/ys_cheats.h): the options in effect on the console (the window sets it: YS_CHEAT_* bits) and
+     * the game's gold and EXP for the Cheats page (frame_lock, taken with the other frame fields) */
+    SDL_AtomicInt cheat_flags;
+    YsCheatValues cheats;
+    int mines_on; /* "Reveal mines" in effect on this frame (gameplay; main.c) */
 #endif
     /* Only the game thread touches these while it runs */
     InputScript *playback, *record;
@@ -541,6 +560,23 @@ static void app_instruction_hook(Pce *pce, int after)
         ys_intro_hook(&g_ys_intro, pce, g_ys_screen.program);
         ys_reward_hook(&g_ys_reward, pce);
         ys_music_hook(pce);
+    } else {
+        /* Cheats (app/ys_cheats.h): after the instruction that lowered the value, before the game reads it again
+         * (the panel of H.P is drawn right after the hit, app/ys_cheats.h) */
+        int flags = SDL_GetAtomicInt(&g_emu.cheat_flags);
+        if (flags & YS_CHEAT_HEALTH)
+            ys_cheats_keep_health(pce);
+        if (flags & YS_CHEAT_GOLD)
+            ys_cheats_keep_gold(pce);
+        if (flags & YS_CHEAT_MAGIC)
+            ys_cheats_keep_magic(pce);
+        if (g_emu.mines_on) {
+            /* the mask actors are reused and moved inside the frame: judged again every few instructions (the
+             * list is built many instructions after each mask is placed, so this is plenty) */
+            static unsigned turn;
+            if (++turn % 4 == 0)
+                ys_cheats_keep_circle_hidden(pce);
+        }
     }
 }
 #endif
@@ -576,6 +612,11 @@ static void emu_publish_frame(void)
     g_emu.frame_h = h;
     g_emu.frame_divider = g_pce.vce.clock_divider;
     ys_panel_read(&g_pce, &g_emu.frame_panel);
+#ifdef PCE_APP_YS
+    /* The game's gold and EXP that the Cheats page shows and edits (app/ys_cheats.h), with a game in progress:
+     * the gameplay programs (app/ys_screen.h: $08 Ys I, $30 Ys II) */
+    ys_cheats_read(&g_pce, g_ys_screen.program == 0x08 || g_ys_screen.program == 0x30, &g_emu.cheats);
+#endif
     g_emu.frame_next = crop_next_exp(&g_emu.frame_panel);
     g_emu.frame_seq++;
     g_emu.published_run = SDL_GetAtomicInt(&g_emu.started);
@@ -607,6 +648,34 @@ static void emu_publish_frame(void)
 }
 
 #ifdef PCE_APP_YS
+/* Cheats (app/ys_cheats.h): the options in effect on the console (the game thread reads them after every
+ * instruction) and the game's values for the Cheats page */
+static void cheats_set_flags(const VideoSettings *v)
+{
+    SDL_SetAtomicInt(&g_emu.cheat_flags,
+                     (v->cheat_health ? YS_CHEAT_HEALTH : 0) | (v->cheat_gold ? YS_CHEAT_GOLD : 0) |
+                         (v->cheat_mines ? YS_CHEAT_MINES : 0) | (v->cheat_magic ? YS_CHEAT_MAGIC : 0));
+}
+
+/* "Reveal mines" acts only inside the gameplay programs (the mines are there): not on the boot/load screens. */
+static int cheats_mines_playing(void)
+{
+    if (!(SDL_GetAtomicInt(&g_emu.cheat_flags) & YS_CHEAT_MINES))
+        return 0;
+    return g_ys_screen.program == 0x08 || g_ys_screen.program == 0x30; /* Ys I / Ys II gameplay (app/ys_screen.h) */
+}
+
+static void menu_cheats_from_game(Menu *m)
+{
+    MenuCheats c;
+    SDL_LockMutex(g_emu.frame_lock);
+    c.valid = g_emu.cheats.valid;
+    c.gold = g_emu.cheats.gold;
+    c.exp = g_emu.cheats.exp;
+    SDL_UnlockMutex(g_emu.frame_lock);
+    menu_cheats(m, &c);
+}
+
 /* Intro: Enter (RUN) or I pressed request fast forward and do not reach the game; those still
  * pressed when the intro ends stay blocked until released. */
 static uint8_t intro_buttons(uint8_t pad)
@@ -669,12 +738,27 @@ static void wav_put(const int16_t *s, int values)
  * The chip music plays on a copy of the console and, on close, the console receives its sound state
  * (app/menu_chip.h): the session notes the menu and the lockstep reference receives the same. */
 static MenuChip g_menu_chip;
+#ifdef PCE_APP_YS
+/* Gold and EXP edited in the Cheats page: the chip music of the menu plays on a copy of the console and, on
+ * close, the console receives the RAM the sound driver changed — that copy carries the values from before the
+ * edit, so they are put back afterwards (app/ys_cheats.h) */
+static struct {
+    int on, gold, exp;
+} g_cheat_edit;
+#endif
 
 static void menu_chip_end(void)
 {
     long pieces = menu_chip_finish(&g_menu_chip, &g_pce);
     if (!pieces)
         return;
+#ifdef PCE_APP_YS
+    if (g_cheat_edit.on) {
+        ys_cheats_set_gold(&g_pce, g_cheat_edit.gold);
+        ys_cheats_set_exp(&g_pce, g_cheat_edit.exp);
+        g_cheat_edit.on = 0;
+    }
+#endif
     if (g_emu.lockstep_on)
         menu_chip_replay(&g_ref, pieces, g_menu_chip.samples);
     if (g_emu.record) {
@@ -791,6 +875,16 @@ static int emu_run_frame(void)
             if (g_emu.lockstep_on)
                 menu_chip_replay(&g_ref, menu_ev.v[0], (int)menu_ev.v[1]);
         }
+#ifdef PCE_APP_YS
+    /* Reveal mines (app/ys_cheats.h): before the frame, so it comes out with the whole map lit and no circle.
+     * The write hook lights the cells the game writes during the frame, before its own mask builder reads them. */
+    int mines = cheats_mines_playing();
+    ys_cheats_mine_cells(&g_pce, mines, g_ys_wins.count != 0 || g_ys_wins.scene);
+    ys_cheats_hide_mine_circle(&g_pce, mines);
+    g_emu.mines_on = mines; /* the instruction hook keeps the circle hidden while this is on */
+    g_pce.vdc.write_hook = mine_cell_hook;
+    g_pce.vdc.write_hook_ctx = &g_pce;
+#endif
     if (!pce_run_frame(&g_pce, 10000000)) {
         fprintf(stderr, "The frame did not finish (PC=%04X).\n", g_pce.cpu.pc);
         return -1;
@@ -841,7 +935,7 @@ static int emu_run_frame(void)
         int queued = SDL_GetAudioStreamQueued(audio);
         if (queued == 0 && frames_done > AUDIO_RESERVE_FRAMES) {
             g_emu.audio_underruns++; /* the sound device had nothing to play: audible dropout */
-            audio_note("vazia", frames_done);
+            audio_note("empty", frames_done);
             if (g_emu.audio_log)
                 printf("[%.1f s] sound: queue empty\n", frames_done / 59.82);
         }
@@ -849,7 +943,7 @@ static int emu_run_frame(void)
          * discards it so latency does not build up and restarts with the reserve. */
         if (queued > AUDIO_BYTES_PER_FRAME * 15) {
             g_emu.audio_overflows++;
-            audio_note("cheia", frames_done);
+            audio_note("full", frames_done);
             if (g_emu.audio_log)
                 printf("[%.1f s] sound: queue full, discarded\n", frames_done / 59.82);
             SDL_ClearAudioStream(audio);
@@ -2599,6 +2693,7 @@ int main(int argc, char **argv)
             snprintf(g_emu.font_path, sizeof(g_emu.font_path), "%.*smenu_font.bin", dir_len, config_path);
             g_emu.font_check = menu_font_load(g_emu.font_path) != 0;
         }
+        cheats_set_flags(&g_screen.video); /* the cheats of the settings file (off by default) */
 #endif
         if (g_pce.cd && !gg_mix) {
             /* Sound with Mednafen's balance times the player's volumes */
@@ -3033,7 +3128,8 @@ int main(int argc, char **argv)
             static const MenuKey script[] = {
                 MENU_KEY_DOWN, MENU_KEY_DOWN, MENU_KEY_DOWN, MENU_KEY_OK, /* Audio */
                 MENU_KEY_LEFT, MENU_KEY_LEFT, MENU_KEY_RIGHT, /* music: 90% */
-                MENU_KEY_BACK, MENU_KEY_DOWN, MENU_KEY_DOWN, MENU_KEY_DOWN, /* Quit game */
+                MENU_KEY_BACK, MENU_KEY_DOWN, MENU_KEY_DOWN, MENU_KEY_DOWN, MENU_KEY_DOWN, /* Quit game (Controls,
+                                                                                            * Gameplay, Cheats) */
                 MENU_KEY_OK, MENU_KEY_DOWN, MENU_KEY_UP, MENU_KEY_OK, /* "Are you sure?" -> No */
                 MENU_KEY_DOWN, MENU_KEY_OK, /* Resume */
             };
@@ -3051,6 +3147,7 @@ int main(int argc, char **argv)
         menu_result |= menu_tick(&menu, SDL_GetTicks()); /* "Keep these settings?" timed out: previous mode back */
         if (menu_opening) {
             menu_open(&menu, &vol, skip_intro, pause_bg, &input_map, &g_screen.video, &g_screen.modes);
+            menu_cheats_from_game(&menu);
             menu.pad_mode = menu_pad_mode;
             SDL_SetAtomicInt(&g_emu.menu_music, 1); /* only the CD music goes on */
             SDL_SetAtomicInt(&g_emu.paused, 1);
@@ -3127,6 +3224,24 @@ int main(int argc, char **argv)
             g_screen.video = menu.video; /* takes effect now (image options: on the next drawing) */
             if (!same)
                 screen_apply(&g_screen, resize);
+            cheats_set_flags(&g_screen.video); /* the cheats: the game thread applies them on the next frame */
+            /* Infinite gold just turned on: 65535 now, and the panel showing it (the game is paused here, so its
+             * own redraw of the panel would only come later) */
+            SDL_LockMutex(g_emu.frame_lock);
+            if (g_screen.video.cheat_gold)
+                ys_cheats_keep_gold(&g_pce);
+            ys_panel_write_values(&g_pce);
+            SDL_UnlockMutex(g_emu.frame_lock);
+        }
+        if (menu_result & MENU_CHANGED_CHEAT) { /* the gold or EXP of the page: into the game (it is paused) */
+            SDL_LockMutex(g_emu.frame_lock);
+            ys_cheats_set_gold(&g_pce, menu.cheat_gold);
+            ys_cheats_set_exp(&g_pce, menu.cheat_exp);
+            ys_panel_write_values(&g_pce); /* and in the panel: the game only redraws it on its own events */
+            SDL_UnlockMutex(g_emu.frame_lock);
+            g_cheat_edit.on = 1; /* the menu's chip copy would undo them (menu_chip_end) */
+            g_cheat_edit.gold = menu.cheat_gold;
+            g_cheat_edit.exp = menu.cheat_exp;
         }
 #endif
         if (fullscreen_toggled) {
@@ -3518,7 +3633,7 @@ int main(int argc, char **argv)
     if (thread) {
         SDL_SetAtomicInt(&g_emu.quit, 1);
         SDL_SignalSemaphore(g_emu.tick);
-        if (getenv("PCE_PROFILE"))
+    if (getenv("PCE_PROFILE"))
             profiler_stop(getenv("PCE_PROFILE"));
         SDL_WaitThread(thread, NULL);
 #ifdef PCE_APP_YS

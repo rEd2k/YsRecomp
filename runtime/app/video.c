@@ -20,6 +20,10 @@ void video_defaults(VideoSettings *v)
     v->crop = CROP_FILL;
     v->hud_bg = CROP_HUD_SHADOW;
     v->crt = VIDEO_CRT_OFF;
+    /* cheats: off (the recorded sessions run the console, not the cheats) */
+    v->cheat_health = 0;
+    v->cheat_gold = 0;
+    v->cheat_mines = 0;
 }
 
 int video_same_display(const VideoSettings *a, const VideoSettings *b)
@@ -79,6 +83,10 @@ int video_load(Config *cfg, VideoSettings *v)
     v->enemy_bars = config_get_int(cfg, "enemy_hp_bars", 1, 0, 1);
     v->reward_popups = config_get_int(cfg, "reward_popups", 1, 0, 2);
     v->instant_dialog = config_get_int(cfg, "instant_dialog", 1, 0, 1);
+    v->cheat_health = config_get_int(cfg, "cheat_infinite_health", 0, 0, 1);
+    v->cheat_magic = config_get_int(cfg, "cheat_infinite_magic", 0, 0, 1);
+    v->cheat_gold = config_get_int(cfg, "cheat_infinite_gold", 0, 0, 1);
+    v->cheat_mines = config_get_int(cfg, "cheat_reveal_mines", 0, 0, 1);
     int w, h;
     char tail;
     if (sscanf(config_get(cfg, "resolution", ""), "%dx%d%c", &w, &h, &tail) == 2 && w >= 320 && h >= 240 &&
@@ -91,7 +99,9 @@ int video_load(Config *cfg, VideoSettings *v)
     static const char *const keys[] = { "fullscreen", "resolution",    "refresh_rate", "vsync", "window_scale",
                                         "integer_scale", "filter", "crt", "crt_brightness", "aspect", "crop", "hud_background",
                                         "smooth_motion", "smooth_fades", "visual_equipment", "enemy_hp_bars",
-                                        "reward_popups" };
+                                        "reward_popups", "cheat_infinite_health", "cheat_infinite_magic",
+                                        "cheat_infinite_gold",
+                                        "cheat_reveal_mines" };
     int added = 0;
     for (int i = 0; i < (int)(sizeof(keys) / sizeof(keys[0])); i++)
         added |= config_get(cfg, keys[i], NULL) == NULL;
@@ -128,6 +138,10 @@ void video_store(Config *cfg, const VideoSettings *v)
     config_set_int(cfg, "enemy_hp_bars", v->enemy_bars);
     config_set_int(cfg, "reward_popups", v->reward_popups);
     config_set_int(cfg, "instant_dialog", v->instant_dialog);
+    config_set_int(cfg, "cheat_infinite_health", v->cheat_health);
+    config_set_int(cfg, "cheat_infinite_magic", v->cheat_magic);
+    config_set_int(cfg, "cheat_infinite_gold", v->cheat_gold);
+    config_set_int(cfg, "cheat_reveal_mines", v->cheat_mines);
 }
 
 int video_refreshes_per_frame(float hz)

@@ -28,6 +28,13 @@
  *   enemy_hp_bars=1       1 = health bar above the wounded enemy, for 3 s after the hit (app/battle.h)
  *   reward_popups=1       "+N EXP" and "+N GOLD" where the enemy died: 0 = no, 1 = game font in 2 lines,
  *                         2 = small font (3x5) in one line
+ * Cheats (app/ys_cheats.h; options, off by default: they are written into the game's RAM):
+ *   cheat_infinite_health=0  1 = H.P is always its maximum
+ *   cheat_infinite_magic=0   1 = M.P is always its maximum (Ys II)
+ *   cheat_infinite_gold=0    1 = GOLD is always 65535 (the gold/EXP values of the page are not options: they
+ *                            are read from and written to the game)
+ *   cheat_reveal_mines=0     1 = the dark rooms (Ys I's mines, Ys II's Rastini mines) come out lit: the
+ *                            palettes the game blacks out get the light circle's colours
  * Smooth motion (app/motion.h):
  *   smooth_motion=1       1 (default) = one image per display refresh, with the map and the sprites between pixels,
  *                         reading the game engine (app/motion.h; the image is ~1 frame behind), assembled on the
@@ -72,6 +79,10 @@ typedef struct VideoSettings {
     int enemy_bars;    /* health bar near the wounded enemy (app/battle.h; Gameplay menu) */
     int reward_popups; /* EXP and GOLD earned near the dead enemy: 0 no, 1 large, 2 small */
     int instant_dialog; /* dialogue text all at once (app/ys_dialog.h; changes the game; Gameplay menu) */
+    int cheat_health;   /* infinite health: H.P always at its maximum (app/ys_cheats.h; Cheats menu) */
+    int cheat_magic;    /* infinite magic: M.P always at its maximum (app/ys_cheats.h; Cheats menu) */
+    int cheat_gold;     /* infinite gold: 65535, put back as soon as the game lowers it (app/ys_cheats.h; Cheats menu) */
+    int cheat_mines;    /* reveal mines: the dark rooms' palettes lit from the light circle (app/ys_cheats.h; Cheats menu) */
 } VideoSettings;
 
 /* CRT presets: lines, grid (aperture = columns; slot = staggered bricks; shadow = dots

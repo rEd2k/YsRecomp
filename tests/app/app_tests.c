@@ -30,6 +30,7 @@
 #include "app/disc_id.h"
 #include "app/fade.h"
 #include "app/ys_fade.h"
+#include "app/ys_cheats.h"
 #include "app/input.h"
 #include "app/intro_skip.h"
 #include "app/launcher.h"
@@ -515,10 +516,10 @@ static Uint32 menu_shot(const Menu *m, int w, int h, int blink, const char *dir,
 static void menu_font_shots(const char *dir)
 {
     static const struct { int page, item; const char *name; } pages[] = {
-        { MENU_PAGE_MAIN, MENU_ITEM_RESUME, "jogo_principal" }, { MENU_PAGE_VIDEO, MENU_VIDEO_REFRESH, "jogo_video" },
-        { MENU_PAGE_IMAGE, MENU_IMAGE_CROP, "jogo_image" },     { MENU_PAGE_AUDIO, MENU_AUDIO_MUSIC, "jogo_audio" },
-        { MENU_PAGE_GAMEPLAY, MENU_GAMEPLAY_PAUSE_BG, "jogo_gameplay" },
-        { MENU_PAGE_KEYBOARD, PAD_FN_I, "jogo_teclado" },
+        { MENU_PAGE_MAIN, MENU_ITEM_RESUME, "menu_main" }, { MENU_PAGE_VIDEO, MENU_VIDEO_REFRESH, "menu_video" },
+        { MENU_PAGE_IMAGE, MENU_IMAGE_CROP, "menu_image" },     { MENU_PAGE_AUDIO, MENU_AUDIO_MUSIC, "menu_audio" },
+        { MENU_PAGE_GAMEPLAY, MENU_GAMEPLAY_PAUSE_BG, "menu_gameplay" },
+        { MENU_PAGE_KEYBOARD, PAD_FN_I, "menu_keyboard" },
     };
     AudioVolumes vol = { 100, 80, 100, 100, 100 };
     VideoSettings video;
@@ -546,6 +547,223 @@ static VideoModes g_modes = { { 2560, 1440, 143.98f },
                               { { 2560, 1440, 143.98f }, { 2560, 1440, 119.98f }, { 2560, 1440, 59.95f },
                                 { 1920, 1080, 144.0f }, { 1920, 1080, 60.0f }, { 1920, 1080, 59.94f } },
                               6 };
+
+/* ---- cheats (app/ys_cheats.h) ---- */
+
+/* The values the Cheats page shows and writes are the game's RAM: H.P $2C43/$2C48, GOLD $2C41, EXP $2ABB */
+static void test_cheats(void)
+{
+    static Pce pce;
+    memset(&pce, 0, sizeof(pce));
+    YsCheatValues v;
+    ys_cheats_read(&pce, 1, &v);
+    CHECK(v.valid && v.gold == 0 && v.exp == 0, "new game: gold 0, EXP 0");
+    ys_cheats_read(&pce, 0, &v);
+    CHECK(!v.valid, "no game: the values are not editable");
+
+    /* Infinite health: max H.P over a wounded one, following the level-ups; a death (0) stays a death */
+    pce.ram[0x0C43] = 12;
+    pce.ram[0x0C48] = 20;
+    ys_cheats_keep_health(&pce);
+    CHECK(pce.ram[0x0C43] == 20, "health 12/20 -> 20 (%d)", pce.ram[0x0C43]);
+    pce.ram[0x0C48] = 30; /* level up: the maximum grew */
+    pce.ram[0x0C43] = 25;
+    ys_cheats_keep_health(&pce);
+    CHECK(pce.ram[0x0C43] == 30, "health follows the maximum (%d)", pce.ram[0x0C43]);
+    pce.ram[0x0C43] = 30;
+    ys_cheats_keep_health(&pce);
+    CHECK(pce.ram[0x0C43] == 30, "a full bar stays full");
+    pce.ram[0x0C43] = 0;
+    ys_cheats_keep_health(&pce);
+    CHECK(pce.ram[0x0C43] == 0, "a death (H.P 0) is not undone");
+    /* Infinite magic (Ys II): max M.P over a spent one, following the level; a spell that used the last point is
+     * refilled (M.P 0 is not a death), and with no maximum (no magic yet, or Ys I's H.P high bytes) nothing is
+     * written. */
+    pce.ram[0x0C44] = 3;
+    pce.ram[0x0C49] = 10;
+    ys_cheats_keep_magic(&pce);
+    CHECK(pce.ram[0x0C44] == 10, "magic 3/10 -> 10 (%d)", pce.ram[0x0C44]);
+    pce.ram[0x0C44] = 0;
+    ys_cheats_keep_magic(&pce);
+    CHECK(pce.ram[0x0C44] == 10, "magic refills from 0 (%d)", pce.ram[0x0C44]);
+    pce.ram[0x0C49] = 20; /* level up: the maximum grew */
+    pce.ram[0x0C44] = 12;
+    ys_cheats_keep_magic(&pce);
+    CHECK(pce.ram[0x0C44] == 20, "magic follows the maximum (%d)", pce.ram[0x0C44]);
+    pce.ram[0x0C49] = 0;
+    pce.ram[0x0C44] = 7;
+    ys_cheats_keep_magic(&pce);
+    CHECK(pce.ram[0x0C44] == 7, "with no maximum nothing is written (%d)", pce.ram[0x0C44]);
+    /* The writes count on the RAM page: the recompiled code checks its signatures again (recomp_sig.h) */
+    uint32_t gen = pce.ram_gen[256 + (0x0C43 >> 8)];
+    pce.ram[0x0C43] = 1;
+    pce.ram[0x0C48] = 99;
+    ys_cheats_keep_health(&pce);
+    CHECK(pce.ram[0x0C43] == 99 && pce.ram_gen[256 + (0x0C43 >> 8)] != gen, "the RAM page changed");
+
+    /* Infinite gold: 65535, never changes */
+    pce.ram[0x0C41] = 0x39;
+    pce.ram[0x0C42] = 0x30;
+    ys_cheats_keep_gold(&pce);
+    CHECK(pce.ram[0x0C41] == 0xFF && pce.ram[0x0C42] == 0xFF, "gold -> 65535");
+    ys_cheats_keep_gold(&pce);
+    CHECK(pce.ram[0x0C41] == 0xFF && pce.ram[0x0C42] == 0xFF, "gold stays 65535");
+
+    /* The values of the page, clamped to the maximum of each field */
+    ys_cheats_set_gold(&pce, 1234);
+    ys_cheats_read(&pce, 1, &v);
+    CHECK(v.gold == 1234, "gold 1234 (%d)", v.gold);
+    ys_cheats_set_gold(&pce, 99999);
+    ys_cheats_read(&pce, 1, &v);
+    CHECK(v.gold == YS_CHEAT_GOLD_MAX, "gold clamped to 65535 (%d)", v.gold);
+    ys_cheats_set_exp(&pce, 65000);
+    ys_cheats_read(&pce, 1, &v);
+    CHECK(v.exp == 65000, "EXP 65000 (%d)", v.exp);
+    ys_cheats_set_exp(&pce, 1000000);
+    ys_cheats_read(&pce, 1, &v);
+    CHECK(v.exp == YS_CHEAT_EXP_MAX && pce.ram[0x0ABB] == 0x9F && pce.ram[0x0ABC] == 0x86 && pce.ram[0x0ABD] == 0x01,
+          "EXP clamped to the game's 99999 ($01869F): %d", v.exp);
+    printf("cheats: %s\n", g_failures ? "with failures" : "ok");
+}
+
+/* The panel text: the game only redraws it when it changes a value itself, so the Cheats page's GOLD/EXP numbers
+ * are written into the panel cells (ys_panel_write_values), with the game's digit tiles and the cells' palette. */
+static void test_panel_values(void)
+{
+    static Pce pce;
+    memset(&pce, 0, sizeof(pce));
+    pce.vdc.reg[9] = 0x50; /* 64-cell wide map, 64 lines (pce/vdc.h) */
+    pce.ram[0x0212] = 7;   /* BYR: the panel's 1st line is on whole map cells (line 32) */
+    int base = (32 / 8) * 64; /* line 32, column 0 of the map */
+    static const uint16_t gold_label[4] = { 262, 263, 264, 265 }; /* G O L D */
+    static const uint16_t exp_label[3] = { 260, 261, 259 };       /* E X P */
+    /* The game's layout (measured in Ys II): label, one blank, then the number zero-padded to its field */
+    for (int i = 0; i < YS_PANEL_COLS; i++)
+        pce.vdc.vram[base + i] = 256; /* blank cells, as the game writes them */
+    for (int i = 0; i < 4; i++)
+        pce.vdc.vram[base + i] = (uint16_t)(0xF000 | gold_label[i]);
+    for (int i = 0; i < 5; i++) /* 0 1 2 5 9 */
+        pce.vdc.vram[base + 5 + i] = (uint16_t)(0xF000 | (449 + (i == 0 ? 0 : i == 1 ? 1 : i == 2 ? 2 : i == 3 ? 5 : 9)));
+    for (int i = 0; i < 3; i++)
+        pce.vdc.vram[base + 12 + i] = (uint16_t)(0xF000 | exp_label[i]);
+    for (int i = 0; i < 5; i++) /* Ys I style: current / next */
+        pce.vdc.vram[base + 16 + i] = (uint16_t)(0xF000 | (449 + (i + 1) % 10));
+    pce.vdc.vram[base + 21] = (uint16_t)(0xF000 | 460); /* "/" */
+    for (int i = 0; i < 5; i++)
+        pce.vdc.vram[base + 22 + i] = (uint16_t)(0xF000 | (449 + (i + 6) % 10));
+
+    YsPanel p;
+    ys_panel_read(&pce, &p);
+    CHECK(p.valid, "panel read on whole cells");
+    pce.ram[0x0C41] = 0xE1; /* GOLD 4321 */
+    pce.ram[0x0C42] = 0x10;
+    pce.ram[0x0ABB] = 0xE7; /* EXP 999 */
+    pce.ram[0x0ABC] = 0x03;
+    pce.ram[0x0ABD] = 0x00;
+    CHECK(ys_panel_write_values(&pce) == 1, "the panel numbers were rewritten");
+    CHECK(YS_TILE(pce.vdc.vram[base + 5]) == 449 + 0 && YS_TILE(pce.vdc.vram[base + 6]) == 449 + 4 &&
+              YS_TILE(pce.vdc.vram[base + 7]) == 449 + 3 && YS_TILE(pce.vdc.vram[base + 8]) == 449 + 2 &&
+              YS_TILE(pce.vdc.vram[base + 9]) == 449 + 1 && YS_TILE(pce.vdc.vram[base + 4]) == 256,
+          "gold 01259 -> 04321, the blank after the label kept (%d %d %d %d %d %d)", YS_TILE(pce.vdc.vram[base + 4]),
+          YS_TILE(pce.vdc.vram[base + 5]), YS_TILE(pce.vdc.vram[base + 6]), YS_TILE(pce.vdc.vram[base + 7]),
+          YS_TILE(pce.vdc.vram[base + 8]), YS_TILE(pce.vdc.vram[base + 9]));
+    CHECK(YS_TILE(pce.vdc.vram[base + 16]) == 449 && YS_TILE(pce.vdc.vram[base + 20]) == 449 + 9 &&
+              YS_TILE(pce.vdc.vram[base + 21]) == 460 && YS_TILE(pce.vdc.vram[base + 22]) == 449 + 6,
+          "EXP 999 -> 00999, the \"/\" and the next level untouched");
+    CHECK(YS_PAL(pce.vdc.vram[base + 5]) == 15 && YS_PAL(pce.vdc.vram[base + 20]) == 15, "the cells keep their palette");
+    CHECK(ys_panel_write_values(&pce) == 0, "a second call changes nothing");
+    pce.vdc.vram[base + 0] = 0; /* the panel is not on whole cells any more: nothing to do */
+    pce.ram[0x0212] = 3;
+    CHECK(ys_panel_write_values(&pce) == 0, "no panel on whole cells: nothing written");
+    printf("panel values: %s\n", g_failures ? "with failures" : "ok");
+}
+
+/* Reveal mines: the whole map lit (the game's own palette-14 cells become palette 0) and the circle actor hidden */
+static void test_mine_reveal(void)
+{
+    static Pce pce;
+    memset(&pce, 0, sizeof(pce));
+    pce.vce.color[1] = 0x100; /* the screen is not black (the escape the cheat takes during a fade) */
+
+    /* The actors: only the light actor (the black circle, state $60) is hidden; the masks are the game's, now that
+     * the whole map is lit (their silhouette covers whoever walks under a doorway). */
+    pce.ram[0x0F38 + 2] = 0xA3; /* the light */
+    pce.ram[0x0EB6 + 2] = 0x60;
+    pce.ram[0x0F38 + 5] = 0xA4; /* an enemy: pinned but state $81, not a mask */
+    pce.ram[0x0EB6 + 5] = 0x81;
+    pce.ram[0x0F38 + 8] = 0x22; /* walker masks: the game's */
+    pce.ram[0x0EB6 + 8] = 0x80;
+    pce.ram[0x0F38 + 12] = 0x22;
+    pce.ram[0x0EB6 + 12] = 0x80;
+    ys_cheats_hide_mine_circle(&pce, 1);
+    ys_cheats_keep_circle_hidden(&pce);
+    CHECK(pce.ram[0x0F38 + 2] & 8, "the light (the circle) is hidden");
+    CHECK(!(pce.ram[0x0F38 + 8] & 8) && !(pce.ram[0x0F38 + 12] & 8), "the walker masks are the game's");
+    CHECK(!(pce.ram[0x0F38 + 5] & 8), "the enemy is not touched");
+    CHECK(ys_cheats_circle_hidden() == 1, "one actor hidden (the light): %d", ys_cheats_circle_hidden());
+    /* A room change reuses the light actor's slot: in the boss room it is the door (state $81, flags $A4). The slot
+     * must get its flags back, or the door is never drawn -- that was the missing teal door after leaving and
+     * re-entering the boss room. */
+    pce.ram[0x0F38 + 2] = 0xAC; /* ours: the light hidden */
+    pce.ram[0x0EB6 + 2] = 0x81; /* the game reused the slot */
+    ys_cheats_keep_circle_hidden(&pce);
+    CHECK(pce.ram[0x0F38 + 2] == 0xA4, "a reused slot gets its flags back (the boss room's door): %02X",
+          pce.ram[0x0F38 + 2]);
+    CHECK(ys_cheats_circle_hidden() == 0, "and is not ours any more");
+    pce.ram[0x0F38 + 2] = 0xA3; /* the light again (another room) */
+    pce.ram[0x0EB6 + 2] = 0x60;
+    ys_cheats_keep_circle_hidden(&pce);
+    CHECK(pce.ram[0x0F38 + 2] & 8, "the light is hidden again in the next room");
+    ys_cheats_hide_mine_circle(&pce, 0);
+    CHECK(pce.ram[0x0F38 + 2] == 0xA3 && ys_cheats_circle_hidden() == 0, "off: the light is back");
+
+    /* The cells: the tiles the room shows lit teach their palette, and the dark cells of those tiles are lit with
+     * it (the water is palette 1, the floor 0). A tile nothing is known about takes the plain palette 0; a window's cell or letter
+     * tile is never touched; a game window's cells are not touched or learnt from while it is open. */
+    pce.vdc.reg[9] = 0x10; /* 64x32 cells (the map's size register) */
+    pce.ram[0x0F38 + 2] = 0xA3; /* the light actor is there: we are in the mine */
+    pce.ram[0x0EB6 + 2] = 0x60;
+    pce.ram[0x0F78 + 2] = 40;
+    pce.ram[0x0FF8 + 2] = 30;
+    /* the game's own lit cells, inside the light's rectangle (only those teach palettes): water and floor */
+    pce.vdc.vram[5 * 64 + 5] = 0x13D6;
+    pce.vdc.vram[5 * 64 + 6] = 0x03F0;
+    pce.vdc.vram[5 * 64 + 7] = 0x03F9;
+    pce.vdc.vram[1300] = 0xE3F9; /* dark floor */
+    pce.vdc.vram[1301] = 0xE3D6; /* dark water */
+    pce.vdc.vram[1302] = 0xF100; /* a window cell (palette 15) */
+
+    pce.vdc.vram[1304] = 0xE200; /* a window letter tile, in the dark */
+    pce.vdc.vram[1296] = 0xF200; /* ... which the game draws in a window (so it is a letter, never a map cell) */
+    ys_cheats_mine_cells(&pce, 1, 0);
+    CHECK(pce.vdc.vram[1300] == 0x03F9 && pce.vdc.vram[1301] == 0x13D6,
+          "the dark cells take the palette the room showed for their tile");
+    CHECK(pce.vdc.vram[1302] == 0xF100, "a window cell is left alone");
+    CHECK(pce.vdc.vram[1304] == 0xE200, "a window's letter tile is never painted into the map");
+
+    /* A game window open: nothing learnt from it and nothing painted */
+    pce.vdc.vram[1305] = 0xE3F0;
+    ys_cheats_mine_cells(&pce, 1, 1);
+    CHECK(pce.vdc.vram[1305] == 0xE3F0, "with a game window open the map is left alone");
+    ys_cheats_mine_cells(&pce, 1, 0);
+    CHECK(pce.vdc.vram[1305] == 0x03F0, "... and it is lit again once the window closes");
+
+    /* A dark cell written inside the frame */
+    pce.vdc.vram[1306] = 0xE3F1;
+    CHECK(ys_cheats_mine_cell(&pce, 1306) == 0 || pce.vdc.vram[1306] == 0x03F1,
+          "a dark cell written during the frame is lit when its tile is known");
+
+    /* Off: every cell we painted gets the value the game had there back */
+    ys_cheats_mine_cells(&pce, 0, 0);
+    CHECK(pce.vdc.vram[1300] == 0xE3F9 && pce.vdc.vram[1301] == 0xE3D6 && pce.vdc.vram[1305] == 0xE3F0,
+          "off: the cells we lit have the game's dark values back");
+
+    pce.ram[0x0EB6 + 2] = 0x00; /* not the mine */
+    pce.vdc.vram[1307] = 0xE3F9;
+    ys_cheats_mine_cells(&pce, 1, 0);
+    CHECK(pce.vdc.vram[1307] == 0xE3F9, "outside the mine nothing is lit");
+    printf("mine reveal: %s\n", g_failures ? "with failures" : "ok");
+}
 
 static void test_menu(const char *work)
 {
@@ -822,23 +1040,116 @@ static void test_menu(const char *work)
     CHECK(menu_key(&m, MENU_KEY_BACK) == 0 && m.page == MENU_PAGE_MAIN && m.cursor == MENU_ITEM_GAMEPLAY,
           "Esc on Gameplay");
 
+    /* Cheats: the On/Off rows are stored with the screen options; GOLD and EXP are edited digit by digit and
+     * written into the game (MENU_CHANGED_CHEAT), clamped to the maximum of each field */
+    menu_open(&m, &vol, 1, 1, &g_map, &video, &g_modes);
+    MenuCheats ch = { 1, 12345, 6789 };
+    menu_cheats(&m, &ch);
+    m.cursor = MENU_ITEM_CHEATS;
+    CHECK(menu_key(&m, MENU_KEY_RIGHT) == 0 && m.page == MENU_PAGE_MAIN, "Cheats: right does nothing");
+    CHECK(menu_key(&m, MENU_KEY_OK) == 0 && m.page == MENU_PAGE_CHEATS && m.item == MENU_CHEATS_HEALTH,
+          "Cheats opens the page");
+    CHECK(!m.video.cheat_health && menu_key(&m, MENU_KEY_OK) == MENU_CHANGED_VIDEO && m.video.cheat_health,
+          "Infinite health: On");
+    CHECK(menu_key(&m, MENU_KEY_RIGHT) == MENU_CHANGED_VIDEO && !m.video.cheat_health, "Infinite health: Off");
+    menu_key(&m, MENU_KEY_DOWN);
+    CHECK(!m.video.cheat_magic && menu_key(&m, MENU_KEY_RIGHT) == MENU_CHANGED_VIDEO && m.video.cheat_magic,
+          "Infinite magic: On");
+    CHECK(menu_key(&m, MENU_KEY_RIGHT) == MENU_CHANGED_VIDEO && !m.video.cheat_magic, "Infinite magic: Off");
+    menu_key(&m, MENU_KEY_DOWN);
+    CHECK(!m.video.cheat_gold && menu_key(&m, MENU_KEY_RIGHT) == MENU_CHANGED_VIDEO && m.video.cheat_gold,
+          "Infinite gold: On");
+    /* Reveal mines: the whole map lit */
+    CHECK(m.item == MENU_CHEATS_GOLD && menu_key(&m, MENU_KEY_DOWN) == 0 && m.item == MENU_CHEATS_MINES,
+          "down to Reveal mines");
+    CHECK(!m.video.cheat_mines && menu_key(&m, MENU_KEY_OK) == MENU_CHANGED_VIDEO && m.video.cheat_mines,
+          "Reveal mines: On");
+    CHECK(menu_key(&m, MENU_KEY_RIGHT) == MENU_CHANGED_VIDEO && !m.video.cheat_mines, "Reveal mines: Off");
+    /* Gold (edit) does nothing while infinite gold forces 65535 */
+    menu_key(&m, MENU_KEY_UP); /* back to Infinite gold (still On) */
+    CHECK(m.item == MENU_CHEATS_GOLD && m.video.cheat_gold, "back on Infinite gold (On)");
+    CHECK(menu_key(&m, MENU_KEY_DOWN) == 0 && menu_key(&m, MENU_KEY_DOWN) == 0 && m.item == MENU_CHEATS_GOLD_VALUE,
+          "down to Gold (edit)");
+    CHECK(menu_key(&m, MENU_KEY_OK) == 0 && m.cheat_digits < 0, "Gold (edit): not editable with infinite gold on");
+    CHECK(menu_key(&m, MENU_KEY_UP) == 0 && m.item == MENU_CHEATS_MINES, "up to Reveal mines");
+    CHECK(menu_key(&m, MENU_KEY_UP) == 0 && m.item == MENU_CHEATS_GOLD, "up to Infinite gold");
+    CHECK(menu_key(&m, MENU_KEY_OK) == MENU_CHANGED_VIDEO && !m.video.cheat_gold, "Infinite gold: Off");
+    CHECK(menu_key(&m, MENU_KEY_DOWN) == 0 && menu_key(&m, MENU_KEY_DOWN) == 0 && m.item == MENU_CHEATS_GOLD_VALUE,
+          "back on Gold (edit)");
+    /* The digit editor: OK enters, Left/Right choose the digit, Up/Down change it 0-9 with wrap, OK/Back leave */
+    CHECK(m.cheat_gold == 12345, "gold from the game: %d", m.cheat_gold);
+    CHECK(menu_key(&m, MENU_KEY_OK) == 0 && m.cheat_digits == MENU_CHEATS_GOLD_VALUE && m.cheat_slot == 0,
+          "up/down before OK still move the cursor; OK enters the digits on the first one");
+    CHECK(menu_key(&m, MENU_KEY_UP) == MENU_CHANGED_CHEAT && m.cheat_gold == 22345, "12345: 1st digit up (%d)",
+          m.cheat_gold);
+    CHECK(menu_key(&m, MENU_KEY_DOWN) == MENU_CHANGED_CHEAT && m.cheat_gold == 12345, "and back down (%d)",
+          m.cheat_gold);
+    menu_key(&m, MENU_KEY_RIGHT);
+    menu_key(&m, MENU_KEY_RIGHT);
+    CHECK(m.cheat_slot == 2 && menu_key(&m, MENU_KEY_UP) == MENU_CHANGED_CHEAT && m.cheat_gold == 12445,
+          "3rd digit alone: 12345 -> 12445 (%d)", m.cheat_gold);
+    m.cheat_gold = 12945;
+    CHECK(menu_key(&m, MENU_KEY_UP) == MENU_CHANGED_CHEAT && m.cheat_gold == 12045, "9 + up -> 0 (%d)", m.cheat_gold);
+    CHECK(menu_key(&m, MENU_KEY_DOWN) == MENU_CHANGED_CHEAT && m.cheat_gold == 12945, "0 + down -> 9 (%d)",
+          m.cheat_gold);
+    for (int i = 0; i < 10; i++)
+        menu_key(&m, MENU_KEY_RIGHT);
+    CHECK(m.cheat_slot == YS_CHEAT_GOLD_DIGITS - 1, "right stops on the last digit (%d)", m.cheat_slot);
+    for (int i = 0; i < 10; i++)
+        menu_key(&m, MENU_KEY_LEFT);
+    CHECK(m.cheat_slot == 0, "left stops on the first digit (%d)", m.cheat_slot);
+    m.cheat_gold = 69999; /* past the maximum: clamped when leaving (the digits are the value) */
+    CHECK(menu_key(&m, MENU_KEY_OK) == MENU_CHANGED_CHEAT && m.cheat_digits < 0 && m.cheat_gold == YS_CHEAT_GOLD_MAX,
+          "OK leaves the digits and clamps to 65535 (%d)", m.cheat_gold);
+    menu_key(&m, MENU_KEY_OK);
+    CHECK(m.cheat_digits == MENU_CHEATS_GOLD_VALUE && menu_key(&m, MENU_KEY_BACK) == 0 && m.cheat_digits < 0 &&
+              m.page == MENU_PAGE_CHEATS,
+          "Esc leaves the digits, not the page");
+    CHECK(menu_key(&m, MENU_KEY_BACK) == 0 && m.page == MENU_PAGE_MAIN && m.cursor == MENU_ITEM_CHEATS,
+          "a second Esc goes back, cursor on Cheats");
+    CHECK(menu_key(&m, MENU_KEY_OK) == 0 && m.page == MENU_PAGE_CHEATS, "back into the page");
+    m.item = MENU_CHEATS_EXP_VALUE;
+    CHECK(m.cheat_exp == 6789 && menu_key(&m, MENU_KEY_OK) == 0 && m.cheat_digits == MENU_CHEATS_EXP_VALUE,
+          "Experience: OK enters the digits");
+    CHECK(menu_key(&m, MENU_KEY_UP) == MENU_CHANGED_CHEAT && m.cheat_exp == 16789, "EXP 6789 -> 16789 (%d)",
+          m.cheat_exp);
+    CHECK(menu_key(&m, MENU_KEY_OK) == 0 && m.cheat_digits < 0, "OK leaves the digits");
+    m.item = MENU_CHEATS_MAX_EXP;
+    m.cheat_exp = 100;
+    CHECK(menu_key(&m, MENU_KEY_OK) == MENU_CHANGED_CHEAT && m.cheat_exp == YS_CHEAT_EXP_MAX,
+          "Max experience: the game's 99999 (%d)", m.cheat_exp);
+    CHECK(menu_key(&m, MENU_KEY_OK) == 0, "Max experience again: nothing to do");
+    m.item = MENU_CHEATS_BACK;
+    CHECK(menu_key(&m, MENU_KEY_OK) == 0 && m.page == MENU_PAGE_MAIN && m.cursor == MENU_ITEM_CHEATS, "Back");
+    /* Without a game (the launcher): the values are only shown */
+    menu_open(&m, &vol, 1, 1, &g_map, &video, &g_modes);
+    ch.valid = 0;
+    menu_cheats(&m, &ch);
+    m.page = MENU_PAGE_CHEATS;
+    m.item = MENU_CHEATS_GOLD_VALUE;
+    CHECK(menu_key(&m, MENU_KEY_OK) == 0 && m.cheat_digits < 0, "no game: the gold is not editable");
+    m.item = MENU_CHEATS_MAX_EXP;
+    CHECK(menu_key(&m, MENU_KEY_OK) == 0 && m.cheat_exp == 6789, "no game: Max experience does nothing");
+
     /* Images (checked by eye the first time; from then on by CRC). 256 = intro width,
      * 341 = game width. */
     char dir[1024];
     snprintf(dir, sizeof(dir), "%s/menu", work);
     SDL_CreateDirectory(dir);
     static const struct { int w, page, cursor, music, confirm, yes, blink; const char *name; Uint32 crc; } shots[] = {
-        { 256, MENU_PAGE_MAIN, MENU_ITEM_RESUME, 100, 0, 0, 1, "menu_256", 0x98E9A147 },
-        { 341, MENU_PAGE_MAIN, MENU_ITEM_RESUME, 100, 0, 0, 1, "menu_341", 0xAD1C9433 },
-        { 341, MENU_PAGE_MAIN, MENU_ITEM_RESUME, 100, 0, 0, 0, "menu_341_apagada", 0xDFC64E5D },
-        { 341, MENU_PAGE_AUDIO, MENU_AUDIO_MUSIC, 40, 0, 0, 1, "audio_341", 0xCC8F28EF },
-        { 341, MENU_PAGE_VIDEO, MENU_VIDEO_REFRESH, 100, 0, 0, 1, "video_341", 0x0243E82D },
-        { 256, MENU_PAGE_VIDEO, MENU_VIDEO_FULLSCREEN, 100, 0, 0, 1, "video_256", 0x113F556F },
-        { 341, MENU_PAGE_IMAGE, MENU_IMAGE_CRT, 100, 0, 0, 1, "image_341", 0x2DF563BA },
-        { 341, MENU_PAGE_CONTROLS, MENU_CONTROLS_CONTROLLER, 100, 0, 0, 1, "controls_341", 0x400CEB77 },
-        { 341, MENU_PAGE_MAIN, MENU_ITEM_QUIT, 100, 1, 0, 1, "sair_no", 0xFF1C7CE3 },
-        { 341, MENU_PAGE_MAIN, MENU_ITEM_QUIT, 100, 1, 1, 1, "sair_yes", 0x1086C17C },
-        { 341, MENU_PAGE_GAMEPLAY, MENU_GAMEPLAY_SKIP_INTRO, 100, 0, 0, 1, "gameplay_skip_off", 0x1C626952 },
+        { 256, MENU_PAGE_MAIN, MENU_ITEM_RESUME, 100, 0, 0, 1, "menu_256", 0xD406FDE7 },
+        { 341, MENU_PAGE_MAIN, MENU_ITEM_RESUME, 100, 0, 0, 1, "menu_341", 0xCB2C17BD },
+        { 341, MENU_PAGE_MAIN, MENU_ITEM_RESUME, 100, 0, 0, 0, "menu_341_apagada", 0xB9F6CDD3 },
+        { 341, MENU_PAGE_AUDIO, MENU_AUDIO_MUSIC, 40, 0, 0, 1, "audio_341", 0xC7740E7D },
+        { 341, MENU_PAGE_VIDEO, MENU_VIDEO_REFRESH, 100, 0, 0, 1, "video_341", 0x11D89600 },
+        { 256, MENU_PAGE_VIDEO, MENU_VIDEO_FULLSCREEN, 100, 0, 0, 1, "video_256", 0x36A83C96 },
+        { 341, MENU_PAGE_IMAGE, MENU_IMAGE_CRT, 100, 0, 0, 1, "image_341", 0x3E6E1D97 },
+        { 341, MENU_PAGE_CONTROLS, MENU_CONTROLS_CONTROLLER, 100, 0, 0, 1, "controls_341", 0x7E356F7E },
+        { 341, MENU_PAGE_MAIN, MENU_ITEM_QUIT, 100, 1, 0, 1, "quit_no", 0x538D7E6C },
+        { 341, MENU_PAGE_MAIN, MENU_ITEM_QUIT, 100, 1, 1, 1, "quit_yes", 0xBC17C3F3 },
+        { 341, MENU_PAGE_GAMEPLAY, MENU_GAMEPLAY_SKIP_INTRO, 100, 0, 0, 1, "gameplay_skip_off", 0x1285A5D4 },
+        { 341, MENU_PAGE_CHEATS, MENU_CHEATS_HEALTH, 100, 0, 0, 1, "cheats_341", 0x95D9D7CE },
+        { 341, MENU_PAGE_CHEATS, MENU_CHEATS_EXP_VALUE, 100, 0, 0, 1, "cheats_digits", 0x39CACE6A },
     };
     for (size_t i = 0; i < sizeof(shots) / sizeof(shots[0]); i++) {
         menu_open(&m, &vol, 1, 1, &g_map, &video, &g_modes);
@@ -847,6 +1158,14 @@ static void test_menu(const char *work)
             m.cursor = shots[i].cursor;
         else
             m.item = shots[i].cursor;
+        if (m.page == MENU_PAGE_CHEATS) { /* the values the game had; "cheats_digits": editing the EXP digit 3 */
+            MenuCheats values = { 1, 12345, 6789 };
+            menu_cheats(&m, &values);
+            if (strcmp(shots[i].name, "cheats_digits") == 0) {
+                m.cheat_digits = MENU_CHEATS_EXP_VALUE;
+                m.cheat_slot = 2;
+            }
+        }
         m.vol.music = shots[i].music;
         m.confirm_quit = shots[i].confirm;
         m.yes = shots[i].yes;
@@ -873,7 +1192,7 @@ static void test_menu(const char *work)
     {
         Uint32 crc = menu_shot(&m, 341, 240, 1, dir, "video_confirm");
         printf("image video_confirm: CRC %08X\n", (unsigned)crc);
-        CHECK(crc == 0x8A79A7DE, "image video_confirm changed (CRC %08X)", (unsigned)crc);
+        CHECK(crc == 0x99E2D9F3, "image video_confirm changed (CRC %08X)", (unsigned)crc);
     }
     printf("menu: %s\n", g_failures ? "with failures" : "ok");
 }
@@ -2888,7 +3207,7 @@ static void test_input(const char *work)
 
     /* Configuration: write and read; missing, invalid or repeated returns to the default */
     char path[1024];
-    snprintf(path, sizeof(path), "%s/controles.ini", work);
+    snprintf(path, sizeof(path), "%s/controls.ini", work);
     static Config cfg;
     memset(&cfg, 0, sizeof(cfg));
     InputMap got;
@@ -3079,11 +3398,11 @@ static void test_input(const char *work)
     snprintf(dir, sizeof(dir), "%s/menu", work);
     SDL_CreateDirectory(dir);
     static const struct { int page, item, waiting, notice, pad_mode; const char *name; Uint32 crc; } shots[] = {
-        { MENU_PAGE_KEYBOARD, PAD_FN_UP, 0, 0, 0, "teclado", 0xE2F26ACA },
-        { MENU_PAGE_CONTROLLER, PAD_FN_RUN, 1, 0, 1, "controle_espera", 0x077D5767 },
-        { MENU_PAGE_CONTROLLER, MENU_PAGE_DEFAULTS, 0, 0, 1, "controle_layout", 0xA8593F8B },
-        { MENU_PAGE_KEYBOARD, PAD_FN_I, 0, INPUT_SET_SWAPPED, 0, "teclado_troca", 0xAE4708CE },
-        { MENU_PAGE_MAIN, 0, 0, 0, 1, "menu_controle", 0x3645991A },
+        { MENU_PAGE_KEYBOARD, PAD_FN_UP, 0, 0, 0, "keyboard", 0x1E59CCE2 },
+        { MENU_PAGE_CONTROLLER, PAD_FN_RUN, 1, 0, 1, "controller_waiting", 0xFBD6F14F },
+        { MENU_PAGE_CONTROLLER, MENU_PAGE_DEFAULTS, 0, 0, 1, "controller_layout", 0x54F299A3 },
+        { MENU_PAGE_KEYBOARD, PAD_FN_I, 0, INPUT_SET_SWAPPED, 0, "keyboard_swapped", 0x52ECAEE6 },
+        { MENU_PAGE_MAIN, 0, 0, 0, 1, "menu_controller", 0xC598903A },
     };
     for (size_t i = 0; i < sizeof(shots) / sizeof(shots[0]); i++) {
         menu_open(&m, &vol, 1, 1, &map, &video, NULL);
@@ -3243,7 +3562,7 @@ static void test_disc(const char *ys_cue, const char *work)
     CHECK(r != DISC_OK || strstr(cue, "Ys Book I & II (USA).cue"), "chosen cue: %s", cue);
 
     /* 2. Folder without a .cue */
-    snprintf(dir, sizeof(dir), "%s/vazia", work);
+    snprintf(dir, sizeof(dir), "%s/empty", work);
     SDL_CreateDirectory(dir);
     r = disc_find_in_folder(dir, cue, sizeof(cue), msg, sizeof(msg));
     expect(r, DISC_NO_CUE, msg, "folder without .cue");
@@ -3262,10 +3581,10 @@ static void test_disc(const char *ys_cue, const char *work)
     CHECK(strstr(msg, "Track 17"), "the message does not say which file is missing: %s", msg);
 
     /* 4. Another game: small data track, without the Ys title */
-    snprintf(dir, sizeof(dir), "%s/outro_jogo", work);
+    snprintf(dir, sizeof(dir), "%s/other_game", work);
     SDL_CreateDirectory(dir);
     {
-        snprintf(path, sizeof(path), "%s/outro.bin", dir);
+        snprintf(path, sizeof(path), "%s/other.bin", dir);
         FILE *f = u8_fopen(path, "wb");
         static unsigned char sector[2352];
         for (int i = 0; f && i < 300; i++)
@@ -3273,7 +3592,7 @@ static void test_disc(const char *ys_cue, const char *work)
         if (f)
             fclose(f);
         snprintf(path, sizeof(path), "%s/outro.cue", dir);
-        write_text(path, "FILE \"outro.bin\" BINARY\n  TRACK 01 MODE1/2352\n    INDEX 01 00:00:00\n");
+        write_text(path, "FILE \"other.bin\" BINARY\n  TRACK 01 MODE1/2352\n    INDEX 01 00:00:00\n");
     }
     r = disc_find_in_folder(dir, cue, sizeof(cue), msg, sizeof(msg));
     expect(r, DISC_NOT_YS, msg, "another game");
@@ -3322,7 +3641,7 @@ static void test_disc(const char *ys_cue, const char *work)
         write_ys_cue(path, local);
     }
     snprintf(path, sizeof(path), "%s/a_outro.cue", dir);
-    snprintf(src, sizeof(src), "FILE \"%s/outro_jogo/outro.bin\" BINARY\n  TRACK 01 MODE1/2352\n    INDEX 01 00:00:00\n", work);
+    snprintf(src, sizeof(src), "FILE \"%s/other_game/other.bin\" BINARY\n  TRACK 01 MODE1/2352\n    INDEX 01 00:00:00\n", work);
     write_text(path, src);
     r = disc_find_in_folder(dir, cue, sizeof(cue), msg, sizeof(msg));
     expect(r, DISC_OK, msg, "folder with accents, two .cue");
@@ -4254,6 +4573,10 @@ int main(int argc, char **argv)
         test_menu_font();
         test_menu(argv[2]);
         test_intro();
+    } else if (argc == 2 && strcmp(argv[1], "cheats") == 0) {
+        test_cheats();
+        test_panel_values();
+        test_mine_reveal();
     } else if (argc == 4 && strcmp(argv[1], "menufont") == 0) {
         /* Tool: the menu pages with the font copied from the game (the menu_font.bin that YsRecomp writes next to
          * the .ini; e.g. build/app_output/recorte/menu_font.bin after app_crop_ys) */
