@@ -5,7 +5,7 @@
 > This repository is **not** the original YsRecomp project, and it is not a replacement for it.
 > The original YsRecomp and PCERecomp were created by **Fabiano Gelain** ([upstream YsRecomp](https://github.com/Fabiano-Gelain/YsRecomp) · [project page](https://Fabiano-Gelain.github.io/YsRecomp/)). All credit for the original project belongs to him.
 >
-> This is **rEd2K’s fork** of that work. rEd2K did not create YsRecomp; this fork only adds optional cheats (off by default): Infinite health, Infinite magic (Ys II), Infinite gold, Gold/EXP editors, and Reveal mines. Everything else — the recompilation, game code, display, sound, menus, and options — is upstream YsRecomp/PCERecomp, unchanged except for the cheat support needed to expose those options.
+> This is a fork of that work. I did not create YsRecomp; this fork only adds optional cheats (off by default): Infinite health, Infinite magic (Ys II), Infinite gold, Gold/EXP editors, and Reveal mines. Everything else — the recompilation, game code, display, sound, menus, and options — is upstream YsRecomp/PCERecomp, unchanged except for the cheat support needed to expose those options.
 >
 > The original README below is kept so people can understand the upstream project.
 
